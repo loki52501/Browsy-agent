@@ -1,0 +1,643 @@
+// One agent's conversation, as a state machine over SessionStatus. A turn runs from a message to an
+// answer; inside it one loop repeats: read the inbox, call the model, run the tool calls in order.
+//
+//   idle | done | failed | stopped ── send ──────────────────────▶ working    (a new turn)
+//   working ── send ──▶ working                                               (the message is read at the next model call)
+//   working ── a tool or a blocked page needs the person ────────▶ needs_you
+//   needs_you ── approve | reject | send ────────────────────────▶ working
+//   working ── an answer with no tool call ──────────────────────▶ done       (after the Outcome checker, if one is set)
+//   working ── the model or the browser breaks ──────────────────▶ failed
+//   working ── three detector warnings in a row not heeded ──────▶ stopped    (by 'stuck')
+//   working | needs_you ── cancel ───────────────────────────────▶ stopped    (by 'you')
+//
+// A session is the handle on its whole subtree: events(), waiting(), approve(), reject() and usage()
+// cover the agents started under it, and ending its turn stops them.
+import { randomUUID } from 'node:crypto';
+import { LEVELS } from '../contracts.ts';
+import type {
+  Agent,
+  AgentSpec,
+  Anomaly,
+  BrowserProvider,
+  BrowserSession,
+  Budget,
+  Item,
+  Level,
+  Observation,
+  Outcome,
+  PendingAction,
+  Session,
+  SessionEvent,
+  SessionId,
+  SessionResult,
+  SessionStatus,
+  StartOptions,
+  StepRecord,
+  TaskMemory,
+  Tool,
+  ToolResult,
+  Turn,
+  Usage,
+} from '../contracts.ts';
+import { siteOf } from '../monitor/model.ts';
+import { NOOP_TELEMETRY, type Telemetry } from '../monitor/Telemetry.ts';
+import { detect, effectOf, pageAnomaly, remedyFor, sigOf } from './detectors.ts';
+import { TeamRefusal, type TeamContext, type TeamHost } from './team.ts';
+
+export type AgentDeps = {
+  /** Records each agent's task, turn and tool spans (CATScan). Absent: nothing is recorded. */
+  telemetry?: Telemetry;
+  /** The agents this one may start through its team tool. */
+  members?: Agent[];
+  /** The checker for every session of this agent, until setOutcome gives a session another. */
+  outcome?: Outcome;
+  /** What the model reads back at each call. Absent: every item, compacted by the model near its context size. */
+  memory?: () => TaskMemory;
+  now?: () => number;
+};
+
+/** An agent as its sessions use it: the spec, and the tools its level really gets. */
+export type SessionSetup = { spec: AgentSpec; tools: Tool[]; deps: AgentDeps };
+
+/** An anomaly type raised in the last few actions is not raised again. */
+const COOLDOWN_ACTIONS = 3;
+/** Detector warnings in a row, with no progress between them, that end the turn as stuck. */
+const STUCK_AFTER = 3;
+const STUCK: ReadonlySet<Anomaly['type']> = new Set(['loop', 'oscillation', 'error_streak', 'stall']);
+const PROGRESS: ReadonlySet<StepRecord['effect']> = new Set(['navigated', 'new_tab', 'changed']);
+/** A rough size: about four characters to a token. */
+const CHARS_PER_TOKEN = 4;
+/** Compact the conversation when it passes this share of the model's context. */
+const COMPACT_AT = 0.6;
+const MAX_TRIES = 10;
+const AT_REST: ReadonlySet<SessionStatus> = new Set(['done', 'failed', 'stopped']);
+
+const OUT_OF_BUDGET =
+  'You have used all of your budget. Do not call any tool. Reply with the best answer you have so far, and say plainly what you could not finish.';
+
+/** What each part of a budget is measured against. */
+const SPENT: { [K in keyof Budget]-?: (used: { usage: Usage; steps: number; ms: number }) => number } = {
+  tokens: (used) => used.usage.input + used.usage.output,
+  costUsd: (used) => used.usage.costUsd,
+  steps: (used) => used.steps,
+  ms: (used) => used.ms,
+};
+
+type Ended = Exclude<SessionResult, { kind: 'needs_you' }>;
+type ToolCallItem = Extract<Item, { kind: 'tool_call' }>;
+type Failure = Extract<ToolResult, { kind: 'error' }>;
+/** What the person did about a parked action. */
+type Decision = { kind: 'approved' } | { kind: 'rejected'; why?: string } | { kind: 'said'; text: string };
+type Step = { kind: 'acted' } | { kind: 'answer'; answer: string } | { kind: 'stuck' };
+
+type Deferred<T> = { readonly promise: Promise<T>; done: boolean; resolve(value: T): void };
+function deferred<T>(): Deferred<T> {
+  let settle!: (value: T) => void;
+  const self: Deferred<T> = {
+    promise: new Promise<T>((resolve) => (settle = resolve)),
+    done: false,
+    resolve(value) {
+      self.done = true;
+      settle(value);
+    },
+  };
+  return self;
+}
+
+/** The turn in flight: working, or parked on the person. */
+type LiveTurn = {
+  record: Turn;
+  /** The message that started it: what the checker reads as the request. */
+  request: string;
+  abort: AbortController;
+  /** Resolves each time the turn comes to rest: parked, then ended. */
+  rest: Deferred<SessionResult>;
+  result?: Ended;
+  /** What the detectors read. */
+  records: StepRecord[];
+  raised: { i: number; anomaly: Anomaly }[];
+  strikes: number;
+  /** The last result of each call signature, to tell a repeat that changed nothing. */
+  outputs: Map<string, string>;
+};
+
+/** Settles with `work`, or rejects as soon as `signal` aborts, so a stop never waits for a slow call. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason);
+    if (signal.aborted) return onAbort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const failure = (errorClass: string, message: string): Failure => ({ kind: 'error', errorClass, message });
+const userMessage = (text: string, at: number): Item => ({ kind: 'message', role: 'user', text, at });
+const sizeOf = (items: Item[]): number => JSON.stringify(items).length / CHARS_PER_TOKEN;
+const plus = (a: Usage, b: Usage): Usage => ({
+  input: a.input + b.input,
+  output: a.output + b.output,
+  cached: (a.cached ?? 0) + (b.cached ?? 0),
+  costUsd: a.costUsd + b.costUsd,
+  ms: a.ms + b.ms,
+});
+
+/** A path segment: lower case words joined by dashes. */
+export function slugOf(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'agent';
+}
+
+function plainMemory(): TaskMemory {
+  let items: Item[] = [];
+  return {
+    items: () => items,
+    append: (item) => void items.push(item),
+    forModel: () => items,
+    async compact(model) {
+      items = await model.compact(items);
+    },
+  };
+}
+
+/** What a decided action gives the model, or undefined when the person said yes and the tool should now run. */
+function answerTo(action: PendingAction, decision: Decision): ToolResult | undefined {
+  const asked = action.reason === 'question';
+  if (decision.kind === 'approved') return asked ? { kind: 'ok', output: 'The person said yes.' } : undefined;
+  if (decision.kind === 'said' && asked) return { kind: 'ok', output: `The person replied: ${decision.text}` };
+  // Words in place of a yes to an action are a no, with the words as the reason.
+  const why = decision.kind === 'said' ? decision.text : decision.why;
+  return failure('rejected', `The person said no${why ? `: ${why}` : ''}. Nothing was done.`);
+}
+
+export class BrowsySession implements Session, TeamHost {
+  readonly id = randomUUID() as SessionId;
+  readonly parent?: SessionId;
+  readonly path: string;
+  readonly level: Level;
+
+  private readonly setup: SessionSetup;
+  private readonly telemetry: Telemetry;
+  private readonly now: () => number;
+  private readonly above: BrowsySession | undefined;
+  private readonly provider: BrowserProvider | undefined;
+  private readonly memory: TaskMemory;
+  private readonly history: Item[] = [];
+  private readonly past: Turn[] = [];
+  private readonly log: SessionEvent[] = [];
+  private readonly inbox: string[] = [];
+  private readonly kids: BrowsySession[] = [];
+
+  private state: SessionStatus = 'idle';
+  private live: LiveTurn | undefined;
+  private parked: { action: PendingAction; decide(decision: Decision): void } | undefined;
+  private outcome: Outcome | undefined;
+  /** The newest turn's rest: what result() waits for. */
+  private rest = deferred<SessionResult>();
+  private news = deferred<void>();
+  private mail = deferred<void>();
+  /** Turns run one after another: a new one starts when the one before has let go of the browser. */
+  private queue: Promise<void> = Promise.resolve();
+  private spent: Usage = { input: 0, output: 0, cached: 0, costUsd: 0, ms: 0 };
+  private browser: BrowserSession | undefined;
+  private page: Observation | undefined;
+  private asked = 0;
+  private compactFloor = 0;
+
+  constructor(setup: SessionSetup, input: string, opts: StartOptions = {}) {
+    this.setup = setup;
+    this.telemetry = setup.deps.telemetry ?? NOOP_TELEMETRY;
+    this.now = setup.deps.now ?? Date.now;
+    this.memory = setup.deps.memory?.() ?? plainMemory();
+    this.outcome = setup.deps.outcome;
+    this.level = setup.spec.level;
+    const parent = opts.parent;
+    if (parent !== undefined && !(parent instanceof BrowsySession)) throw new TeamRefusal('An agent can only be started under a Browsy session.');
+    this.above = parent;
+    this.parent = parent?.id;
+    this.provider = opts.browser ?? parent?.provider;
+    this.path = parent ? parent.admit(this, opts.slug ?? setup.spec.name) : `/${slugOf(opts.slug ?? 'root')}`;
+    opts.signal?.addEventListener('abort', () => this.cancel(), { once: true });
+    if (input.trim() !== '') this.send(input);
+    if (opts.signal?.aborted) this.cancel();
+  }
+
+  // ---------- reading ----------
+
+  status(): SessionStatus {
+    return this.state;
+  }
+
+  turns(): Turn[] {
+    return [...this.past];
+  }
+
+  items(): Item[] {
+    return [...this.history];
+  }
+
+  waiting(): PendingAction[] {
+    return [...(this.parked ? [this.parked.action] : []), ...this.kids.flatMap((kid) => kid.waiting())];
+  }
+
+  usage(): Usage {
+    return this.kids.reduce((sum, kid) => plus(sum, kid.usage()), this.spent);
+  }
+
+  result(): Promise<SessionResult> {
+    return this.rest.promise;
+  }
+
+  async *events(): AsyncGenerator<SessionEvent, void, undefined> {
+    for (let next = 0; ; ) {
+      while (next < this.log.length) yield this.log[next++]!;
+      if (AT_REST.has(this.state)) return;
+      await this.news.promise;
+    }
+  }
+
+  children(): Session[] {
+    return [...this.kids];
+  }
+
+  // ---------- commands ----------
+
+  send(message: string): void {
+    if (this.parked) return this.parked.decide({ kind: 'said', text: message });
+    if (!this.live) return this.startTurn(message);
+    this.inbox.push(message);
+    this.mail.resolve();
+    this.mail = deferred();
+  }
+
+  cancel(): void {
+    if (this.live) this.settle(this.live, { kind: 'stopped', by: 'you' });
+  }
+
+  approve(actionId: string): void {
+    this.holderOf(actionId)?.parked?.decide({ kind: 'approved' });
+  }
+
+  reject(actionId: string, why?: string): void {
+    this.holderOf(actionId)?.parked?.decide({ kind: 'rejected', ...(why ? { why } : {}) });
+  }
+
+  /** The person's words for one waiting action anywhere under this session: the answer to a question, or a no with a reason. */
+  answer(actionId: string, text: string): void {
+    this.holderOf(actionId)?.parked?.decide({ kind: 'said', text });
+  }
+
+  setOutcome(outcome: Outcome): void {
+    this.outcome = outcome;
+  }
+
+  // ---------- the team ----------
+
+  start(agent: Agent, name: string, task: string): Session {
+    return agent.start(task, { parent: this, slug: name });
+  }
+
+  steered(signal: AbortSignal): Promise<void> {
+    return this.inbox.length > 0 ? Promise.resolve() : untilAborted(this.mail.promise, signal);
+  }
+
+  /** The one place the tree's rules live: a child's place in it, or the reason it gets none. */
+  private admit(child: BrowsySession, name: string): string {
+    const { team } = this.setup.spec;
+    if (!team.on) throw new TeamRefusal(`${this.path} has no team: it cannot start agents.`);
+    if (!this.live) throw new TeamRefusal(`${this.path} is not working, so it cannot start agents.`);
+    if (LEVELS.indexOf(child.level) <= LEVELS.indexOf(this.level)) throw new TeamRefusal(`A ${this.level} cannot start a ${child.level}: an agent starts only levels below its own.`);
+    const running = this.kids.filter((kid) => kid.live).length;
+    if (running >= team.atOnce) throw new TeamRefusal(`${running} agents are already running under ${this.path}, the most allowed at once. Wait for one to finish.`);
+    const taken = new Set(this.kids.map((kid) => kid.path));
+    const base = `${this.path}/${slugOf(name)}`;
+    let path = base;
+    for (let n = 2; taken.has(path); n++) path = `${base}-${n}`;
+    this.kids.push(child);
+    this.emit({ type: 'child', session: this.id, child: child.id, path });
+    return path;
+  }
+
+  private holderOf(actionId: string): BrowsySession | undefined {
+    if (this.parked?.action.id === actionId) return this;
+    for (const kid of this.kids) {
+      const holder = kid.holderOf(actionId);
+      if (holder) return holder;
+    }
+    return undefined;
+  }
+
+  // ---------- state ----------
+
+  private emit(event: SessionEvent): void {
+    this.log.push(event);
+    this.news.resolve();
+    this.news = deferred();
+    this.above?.emit(event);
+  }
+
+  private setStatus(status: SessionStatus): void {
+    if (this.state === status) return;
+    this.state = status;
+    this.emit({ type: 'status', session: this.id, status });
+  }
+
+  private append(item: Item): void {
+    this.history.push(item);
+    this.memory.append(item);
+    this.live?.record.items.push(item);
+    this.emit({ type: 'item', session: this.id, item });
+  }
+
+  /** An item from the loop. A turn that has ended takes no more, so a late tool or model reply changes nothing. */
+  private add(turn: LiveTurn, item: Item): void {
+    turn.abort.signal.throwIfAborted();
+    this.append(item);
+  }
+
+  private warn(note: string): void {
+    this.emit({ type: 'warning', session: this.id, note });
+  }
+
+  private startTurn(request: string): void {
+    const turn: LiveTurn = {
+      record: { n: this.past.length + 1, items: [], startedAt: this.now() },
+      request,
+      abort: new AbortController(),
+      rest: this.past.length === 0 ? this.rest : deferred(),
+      records: [],
+      raised: [],
+      strikes: 0,
+      outputs: new Map(),
+    };
+    this.rest = turn.rest;
+    this.past.push(turn.record);
+    this.live = turn;
+    this.setStatus('working');
+    this.append(userMessage(request, this.now()));
+    const run = (): Promise<void> => this.runTurn(turn);
+    const above = this.above;
+    // An agent's task span sits under the agent that started it, however deep in that agent's work the start happened.
+    this.queue = this.queue.then(() => (above ? this.telemetry.underAgent(above.id, run) : run()));
+  }
+
+  /** Waits for the person. The session shows needs_you until they approve, reject or answer. */
+  private park(turn: LiveTurn, action: PendingAction): Promise<Decision> {
+    turn.abort.signal.throwIfAborted();
+    const decision = new Promise<Decision>((resolve) => {
+      this.parked = {
+        action,
+        decide: (said) => {
+          this.parked = undefined;
+          this.rest = turn.rest = deferred();
+          this.setStatus('working');
+          resolve(said);
+        },
+      };
+    });
+    this.setStatus('needs_you');
+    this.emit({ type: 'waiting', session: this.id, action });
+    turn.rest.resolve({ kind: 'needs_you', question: action.question });
+    return this.telemetry.span({ kind: 'wait', name: action.reason }, () => untilAborted(decision, turn.abort.signal));
+  }
+
+  /** Ends the turn. The first result stands, so a cancel and the loop's own end can both call it. */
+  private settle(turn: LiveTurn, result: Ended): Ended {
+    if (turn.result) return turn.result;
+    turn.result = result;
+    turn.abort.abort(new Error('The turn has ended.'));
+    this.parked = undefined;
+    if (turn.rest.done) this.rest = turn.rest = deferred();
+    const answered = new Set(turn.record.items.flatMap((item) => (item.kind === 'tool_result' ? [item.callId] : [])));
+    for (const item of [...turn.record.items]) {
+      if (item.kind === 'tool_call' && !answered.has(item.id)) this.append({ kind: 'tool_result', callId: item.id, result: failure('cancelled', 'The turn ended before this ran.'), at: this.now() });
+    }
+    for (const kid of this.kids) kid.cancel();
+    turn.record.endedAt = this.now();
+    this.live = undefined;
+    this.setStatus(result.kind);
+    this.emit({ type: 'ended', session: this.id, result });
+    return result;
+  }
+
+  // ---------- the loop ----------
+
+  private async runTurn(turn: LiveTurn): Promise<void> {
+    const { spec } = this.setup;
+    const start = { kind: 'task' as const, name: this.path.slice(this.path.lastIndexOf('/') + 1), agent: this.path, taskId: this.id, attrs: { model: spec.model.name, path: this.path } };
+    await this.telemetry.span(start, async (span) => {
+      span.set({ role: this.level });
+      const result = this.settle(turn, await this.drive(turn).catch((error): Ended => ({ kind: 'failed', error: messageOf(error) })));
+      await this.closeBrowser();
+      await Promise.all(this.kids.map((kid) => kid.queue));
+      span.set({ outcome: result.kind });
+      span.payload({ input: { request: turn.request }, output: result });
+      if (result.kind === 'failed') span.status('error', result.error);
+      else if (result.kind === 'stopped') span.status('cancelled');
+      turn.rest.resolve(result);
+    });
+  }
+
+  private async drive(turn: LiveTurn): Promise<Ended> {
+    const { signal } = turn.abort;
+    signal.throwIfAborted();
+    if (this.provider && !this.browser && this.setup.tools.some((tool) => tool.family === 'browser')) {
+      this.browser = await this.provider.open(signal, { label: this.path.slice(this.path.lastIndexOf('/') + 1) });
+      this.page = await untilAborted(this.browser.observe(), signal);
+    }
+    for (let n = 1, tries = 1; ; n++) {
+      const step = await this.telemetry.span({ kind: 'turn', name: `turn ${n}`, attrs: { turn: n } }, () => this.step(turn));
+      if (step.kind === 'stuck') return { kind: 'stopped', by: 'stuck' };
+      if (step.kind === 'acted') continue;
+      // A message that came while the answer was written or checked is read before the turn may end.
+      const feedback = this.inbox.length > 0 ? undefined : await this.revision(turn, step.answer, tries++);
+      if (feedback !== undefined) this.add(turn, userMessage(`[Checker] ${feedback}`, this.now()));
+      else if (this.inbox.length === 0) return this.done(step.answer);
+    }
+  }
+
+  /** One model call and the tools it asked for. */
+  private async step(turn: LiveTurn): Promise<Step> {
+    const { spec, tools } = this.setup;
+    const { signal } = turn.abort;
+    for (const text of this.inbox.splice(0)) this.add(turn, userMessage(text, this.now()));
+    await this.compact(signal);
+    const spentOut = this.overBudget(turn);
+    const view = this.memory.forModel(spec.model.contextTokens);
+    const request = {
+      instructions: spec.instructions,
+      items: spentOut ? [...view, userMessage(OUT_OF_BUDGET, this.now())] : [...view],
+      tools: spentOut ? [] : tools,
+      ...(spec.output ? { output: spec.output } : {}),
+      signal,
+    };
+    const reply = await untilAborted(spec.model.complete(request), signal);
+    this.spent = plus(this.spent, reply.usage);
+    const said = spentOut ? reply.items.filter((item) => item.kind !== 'tool_call') : reply.items;
+    for (const item of said) this.add(turn, item);
+    const calls = said.filter((item): item is ToolCallItem => item.kind === 'tool_call');
+    if (calls.length === 0) return { kind: 'answer', answer: said.flatMap((item) => (item.kind === 'message' ? [item.text] : [])).join('\n') };
+    const notes: string[] = [];
+    for (const call of calls) {
+      const result = await this.call(turn, call, notes);
+      this.add(turn, { kind: 'tool_result', callId: call.id, result, at: this.now() });
+    }
+    for (const note of notes) this.add(turn, userMessage(`[Supervisor] ${note}`, this.now()));
+    return turn.strikes >= STUCK_AFTER ? { kind: 'stuck' } : { kind: 'acted' };
+  }
+
+  /** One tool call, from the model's request to the result it reads, through any stop for the person. */
+  private async call(turn: LiveTurn, call: ToolCallItem, notes: string[]): Promise<ToolResult> {
+    turn.abort.signal.throwIfAborted();
+    const tool = this.setup.tools.find((t) => t.name === call.name);
+    if (!tool) return this.refuse(turn, call, 'error', failure('no_such_tool', `There is no tool named "${call.name}".`), notes);
+    const check = tool.check(call.args, { level: this.level });
+    if (!check.ok) return this.refuse(turn, call, 'blocked', failure('refused', check.message), notes);
+    let approved: string | undefined;
+    if (tool.needsYes) {
+      const action: PendingAction = { id: `${this.id}:${++this.asked}`, tool: tool.name, args: call.args, reason: 'needs_yes', question: `May I use ${tool.name} with ${JSON.stringify(call.args)}?` };
+      const answer = answerTo(action, await this.park(turn, action));
+      if (answer) return answer;
+      approved = action.id;
+    }
+    for (;;) {
+      const result = await this.run(turn, tool, call, approved, notes);
+      if (result.kind !== 'needs_you') return result;
+      const action: PendingAction = { id: result.actionId, tool: tool.name, args: call.args, reason: result.reason, question: result.question };
+      const answer = answerTo(action, await this.park(turn, action));
+      if (answer) return answer;
+      approved = action.id;
+    }
+  }
+
+  /** A call that never reached a tool: not a tool, or refused by the tool's own check. */
+  private async refuse(turn: LiveTurn, call: ToolCallItem, status: 'error' | 'blocked', result: Failure, notes: string[]): Promise<ToolResult> {
+    const at = this.now();
+    this.telemetry.record({ kind: 'tool', name: call.name, startedAt: at, endedAt: at, status, error: result.message });
+    const record: StepRecord = { i: turn.records.length + 1, tool: call.name, sig: sigOf(call.name, call.args), ok: false, mutating: true, effect: 'none', fpAfter: '', urlAfter: this.page?.url ?? '', errorClass: result.errorClass };
+    await this.judge(turn, record, call, undefined, notes);
+    return result;
+  }
+
+  private async run(turn: LiveTurn, tool: Tool, call: ToolCallItem, approved: string | undefined, notes: string[]): Promise<ToolResult> {
+    const { signal } = turn.abort;
+    const before = this.page;
+    const browser = tool.family === 'browser' ? this.browser : undefined;
+    const ran = await this.telemetry.span({ kind: 'tool', name: tool.name, site: siteOf(before?.url) }, async (span): Promise<{ result: ToolResult; record?: StepRecord; after?: Observation }> => {
+      const ctx: TeamContext = { session: this.id, path: this.path, level: this.level, signal, team: this, ...(this.browser ? { browser: this.browser } : {}), ...(approved ? { approved } : {}) };
+      const result = await untilAborted(tool.run(call.args, ctx), signal).catch((error): ToolResult => {
+        signal.throwIfAborted();
+        return failure('tool_failed', messageOf(error));
+      });
+      span.payload({ input: call.args, output: result });
+      if (result.kind === 'needs_you') {
+        span.status('blocked', result.question);
+        return { result };
+      }
+      const after = browser ? (this.page = await untilAborted(browser.observe(), signal)) : undefined;
+      const sig = sigOf(tool.name, call.args);
+      const output = JSON.stringify(result);
+      // With a page to look at, the page says what the call did; without one, a repeat with the same result did nothing.
+      const effect = before && after ? effectOf(before, after) : turn.outputs.get(sig) === output ? 'none' : 'changed';
+      turn.outputs.set(sig, output);
+      const record: StepRecord = {
+        i: turn.records.length + 1,
+        tool: tool.name,
+        sig,
+        ok: result.kind !== 'error',
+        mutating: true,
+        effect,
+        fpAfter: after?.fp ?? output,
+        urlAfter: this.page?.url ?? '',
+        ...(result.kind === 'error' ? { errorClass: result.errorClass } : {}),
+      };
+      span.update({ site: siteOf(this.page?.url) });
+      span.set({ step: record.i, effect, ok: record.ok, ...(result.kind === 'error' ? { errorClass: result.errorClass } : {}) });
+      if (result.kind === 'error') span.status('error', `${result.errorClass}: ${result.message}`);
+      return { result, record, ...(after ? { after } : {}) };
+    });
+    if (ran.record) await this.judge(turn, ran.record, call, ran.after, notes);
+    return ran.result;
+  }
+
+  /** Shows the detectors one more step. What they find warns the watcher, goes to the model as a note, and counts toward stuck. */
+  private async judge(turn: LiveTurn, record: StepRecord, call: ToolCallItem, page: Observation | undefined, notes: string[]): Promise<void> {
+    turn.records.push(record);
+    const recent = turn.raised.filter((r) => r.i > record.i - COOLDOWN_ACTIONS).map((r) => r.anomaly);
+    const blocked = page ? pageAnomaly(page) : undefined;
+    const found = [...detect(turn.records, { recent }), ...(blocked && !recent.some((a) => a.type === 'blocked') ? [blocked] : [])];
+    if (found.some((anomaly) => STUCK.has(anomaly.type))) turn.strikes++;
+    else if (recent.length === 0 && record.ok && PROGRESS.has(record.effect)) turn.strikes = 0;
+    for (const anomaly of found) {
+      const remedy = remedyFor(anomaly);
+      const at = this.now();
+      turn.raised.push({ i: record.i, anomaly });
+      this.telemetry.record({ kind: 'anomaly', name: anomaly.type, startedAt: at, endedAt: at, site: siteOf(this.page?.url), attrs: { severity: anomaly.severity, remedy: remedy.kind, step: record.i, evidence: anomaly.evidence } });
+      this.warn(remedy.message);
+      if (remedy.kind !== 'ask_user') {
+        notes.push(remedy.message);
+        continue;
+      }
+      const action: PendingAction = { id: `${this.id}:${++this.asked}`, tool: call.name, args: call.args, reason: 'question', question: remedy.message };
+      const said = await this.park(turn, action);
+      notes.push(`${remedy.message} ${said.kind === 'said' ? `The person replied: ${said.text}` : said.kind === 'approved' ? 'The person said to go on.' : `The person said no${said.why ? `: ${said.why}` : ''}.`}`);
+      if (this.browser) this.page = await untilAborted(this.browser.observe(), turn.abort.signal);
+    }
+  }
+
+  /** The checker's feedback when the answer needs another try, or undefined when the answer stands. */
+  private async revision(turn: LiveTurn, answer: string, tries: number): Promise<string | undefined> {
+    const outcome = this.outcome;
+    if (!outcome) return undefined;
+    const { signal } = turn.abort;
+    // The checker sees the request, the answer and the page read now: never the agent's items.
+    const page = this.browser ? await untilAborted(this.browser.observe(), signal) : undefined;
+    const verdict = await untilAborted(outcome.evaluate({ request: turn.request, answer, ...(page ? { page } : {}) }), signal).catch((error) => {
+      signal.throwIfAborted();
+      this.warn(`The checker failed (${messageOf(error)}), so the answer goes out unchecked.`);
+      return undefined;
+    });
+    if (!verdict) return undefined;
+    this.emit({ type: 'verdict', session: this.id, verdict, try: tries });
+    if (verdict.verdict === 'pass') return undefined;
+    if (tries >= Math.min(Math.max(outcome.maxTries, 1), MAX_TRIES)) {
+      this.warn(`The checker still asked for changes after ${tries} ${tries === 1 ? 'try' : 'tries'}: ${verdict.feedback}`);
+      return undefined;
+    }
+    return verdict.feedback;
+  }
+
+  private done(answer: string): Ended {
+    if (!this.setup.spec.output) return { kind: 'done', answer };
+    try {
+      return { kind: 'done', answer, data: JSON.parse(answer) };
+    } catch {
+      return { kind: 'done', answer };
+    }
+  }
+
+  private overBudget(turn: LiveTurn): boolean {
+    const { budget } = this.setup.spec;
+    if (!budget) return false;
+    const used = { usage: this.usage(), steps: turn.records.length, ms: this.now() - turn.record.startedAt };
+    return (Object.keys(SPENT) as (keyof Budget)[]).some((part) => {
+      const limit = budget[part];
+      return limit !== undefined && SPENT[part](used) >= limit;
+    });
+  }
+
+  private async compact(signal: AbortSignal): Promise<void> {
+    const { model } = this.setup.spec;
+    if (sizeOf(this.memory.items()) < Math.max(model.contextTokens * COMPACT_AT, this.compactFloor)) return;
+    await untilAborted(this.memory.compact(model), signal);
+    // When compacting could not get under the line, wait for a tenth more before trying again.
+    this.compactFloor = sizeOf(this.memory.items()) * 1.1;
+  }
+
+  private async closeBrowser(): Promise<void> {
+    const browser = this.browser;
+    this.browser = undefined;
+    this.page = undefined;
+    await browser?.close().catch(() => undefined);
+  }
+}
