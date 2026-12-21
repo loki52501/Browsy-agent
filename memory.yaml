@@ -16,7 +16,7 @@ next:
   - Try the real Telegram bot on the new service, and ClaudeModel live once the Anthropic limit resets (2027-01-01)
   - Seat answers disagree between the two live runs (Dune row N, Hexed Metreon 2:30 PM); check against the site
   - Then the job queue (limits, cooldown, raised by the fixer when no working run exists)
-  - Owner to decide: push browsy-build and open a PR into main
+  - Owner to decide: open a PR from browsy-build into main
 
 done:
   - when: 2026-12-21
@@ -98,6 +98,7 @@ blocked:
     needs: a key from the user's paid smol account
 
 decisions:
+  - (2026-12-21) Owner asked to push browsy-build to origin; main untouched, no PR yet
   - (2026-12-21) Work on branch browsy-build, never main. origin/main keeps the two pushed commits; not force-pushed
   - (2026-12-21) No budget caps on requests, agents, fixer or tool jobs; still stop a stuck agent; Budget type stays optional, absent means none
   - (2026-12-21) Never commit a literal shaped like a real key or token, even in a test
