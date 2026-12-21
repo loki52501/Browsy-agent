@@ -6,7 +6,7 @@ import { BrowsyAgent } from '../src/agent/agent.ts';
 import { TeamRefusal, teamTool } from '../src/agent/team.ts';
 import type { Session, SessionEvent, ToolResult } from '../src/contracts.ts';
 import { LEVELS } from '../src/contracts.ts';
-import { call, gate, outputs, say, scripted, scriptedBy, spec, tool, usage, userTexts } from './agentKit.ts';
+import { call, calls, gate, outputs, say, scripted, scriptedBy, spec, tool, usage, userTexts } from './agentKit.ts';
 
 const team = (action: string, args: Record<string, unknown> = {}) => call('team', { action, ...args });
 const on = { on: true, atOnce: 4 } as const;
@@ -81,7 +81,7 @@ test('a worker never gets the team tool, whatever its spec says', async () => {
   assert.deepEqual(solo.requests[0]!.tools, [], 'an orchestrator without a team has none');
 });
 
-test('the tree refuses an agent that is not below its parent, and more agents at once than the team allows', async () => {
+test('the tree refuses an agent that is not below its parent; an agent over the number that run at once is started and waits its turn', async () => {
   const peer = new BrowsyAgent(spec({ name: 'peer', level: 'subordinate', model: scripted([]) }));
   const hang = gate();
   const slowWorker = new BrowsyAgent(spec({ name: 'worker', model: scriptedBy({ a: [() => call('hold')], b: [() => say('b done')] }), tools: [tool('hold', async () => (await hang.promise, { kind: 'ok', output: 'held' }))] }));
@@ -101,13 +101,52 @@ test('the tree refuses an agent that is not below its parent, and more agents at
   assert.match(replies[0]!, /^refused: A subordinate cannot start a subordinate/);
   assert.match(replies[1]!, /^no_such_agent: .*You can start: peer \(subordinate\), worker \(worker\)/);
   assert.equal(replies[2], 'later /root/a');
-  assert.match(replies[3]!, /^refused: 1 agents are already running under \/root/);
+  assert.equal(replies[3], 'later /root/b');
   assert.match(replies[4]!, /^refused: action must be one of/);
 
   const worker = new BrowsyAgent(spec({ model: scripted([() => say('hi')]) }));
   const alone = worker.start('hi');
   assert.throws(() => worker.start('hi', { parent: alone }), TeamRefusal);
   hang.open();
+});
+
+test('agents over the number a team runs at once wait their turn in the order they were started, and a stopped one gives its turn up', async () => {
+  const running = new Set<string>();
+  const begun: string[] = [];
+  let most = 0;
+  const gates: Record<string, ReturnType<typeof gate>> = { a: gate(), b: gate(), c: gate(), d: gate(), e: gate() };
+  const work = (name: string) => [
+    async () => {
+      begun.push(name);
+      most = Math.max(most, running.add(name).size);
+      await gates[name]!.promise;
+      running.delete(name);
+      return say(`${name} done`);
+    },
+  ];
+  const worker = new BrowsyAgent(spec({ name: 'worker', model: scriptedBy(Object.fromEntries(Object.keys(gates).map((name) => [name, work(name)]))) }));
+  const model = scripted([
+    () => calls(...Object.keys(gates).map((name): [string, Record<string, unknown>] => ['team', { action: 'start', agent: 'worker', name, task: name }])),
+    () => team('interrupt', { name: 'd' }),
+    () => team('wait'),
+    (req) => say(outputs(req).at(-1) ?? ''),
+  ]);
+  const lead = new BrowsyAgent(spec({ name: 'lead', level: 'subordinate', team: { on: true, atOnce: 2 }, model }), { members: [worker] }).start('go');
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+  await settle();
+  assert.deepEqual(begun, ['a', 'b'], 'two run, the rest wait');
+  assert.deepEqual(outputs(model.requests[1]!), ['later /root/a', 'later /root/b', 'later /root/c', 'later /root/d', 'later /root/e'], 'every start was accepted');
+  gates.a!.open();
+  await settle();
+  assert.deepEqual(begun, ['a', 'b', 'c']);
+  gates.b!.open();
+  await settle();
+  assert.deepEqual(begun, ['a', 'b', 'c', 'e'], 'd was stopped while it waited, so e took the next place');
+  gates.c!.open();
+  gates.e!.open();
+  assert.deepEqual(await lead.result(), { kind: 'done', answer: '/root/a [done] a done\n/root/b [done] b done\n/root/c [done] c done\n/root/d [stopped]\n/root/e [done] e done' });
+  assert.equal(most, 2);
 });
 
 test('two agents with one name get different paths, and a second message to a finished agent starts it again', async () => {

@@ -117,6 +117,8 @@ type LiveTurn = {
   records: StepRecord[];
   raised: { i: number; anomaly: Anomaly }[];
   strikes: number;
+  /** Set once a warning of this model reply has counted: the model cannot heed a warning before it has read it. */
+  struck: boolean;
   /** The last result of each call signature, to tell a repeat that changed nothing. */
   outputs: Map<string, string>;
 };
@@ -208,6 +210,9 @@ export class BrowsySession implements Session, TeamHost {
   private browser: BrowserSession | undefined;
   private page: Observation | undefined;
   private asked = 0;
+  /** How many of this session's agents are running a turn, and the ones waiting for a place, first come first. */
+  private places = 0;
+  private readonly line: (() => void)[] = [];
   private compactFloor = 0;
 
   constructor(setup: SessionSetup, input: string, opts: StartOptions = {}) {
@@ -313,8 +318,6 @@ export class BrowsySession implements Session, TeamHost {
     if (!team.on) throw new TeamRefusal(`${this.path} has no team: it cannot start agents.`);
     if (!this.live) throw new TeamRefusal(`${this.path} is not working, so it cannot start agents.`);
     if (LEVELS.indexOf(child.level) <= LEVELS.indexOf(this.level)) throw new TeamRefusal(`A ${this.level} cannot start a ${child.level}: an agent starts only levels below its own.`);
-    const running = this.kids.filter((kid) => kid.live).length;
-    if (running >= team.atOnce) throw new TeamRefusal(`${running} agents are already running under ${this.path}, the most allowed at once. Wait for one to finish.`);
     const taken = new Set(this.kids.map((kid) => kid.path));
     const base = `${this.path}/${slugOf(name)}`;
     let path = base;
@@ -322,6 +325,35 @@ export class BrowsySession implements Session, TeamHost {
     this.kids.push(child);
     this.emit({ type: 'child', session: this.id, child: child.id, path });
     return path;
+  }
+
+  /** A place among the agents this session runs at once. With all places taken, the agent waits its turn. Rejects when `signal` aborts first. */
+  private takePlace(signal: AbortSignal): Promise<void> {
+    const { team } = this.setup.spec;
+    if (this.places < (team.on ? team.atOnce : 0)) {
+      this.places++;
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) return reject(signal.reason);
+      const enter = (): void => {
+        signal.removeEventListener('abort', leave);
+        resolve();
+      };
+      const leave = (): void => {
+        this.line.splice(this.line.indexOf(enter), 1);
+        reject(signal.reason);
+      };
+      signal.addEventListener('abort', leave, { once: true });
+      this.line.push(enter);
+    });
+  }
+
+  /** Hands the place to the agent that has waited longest, or frees it. */
+  private givePlace(): void {
+    const next = this.line.shift();
+    if (next) next();
+    else this.places--;
   }
 
   private holderOf(actionId: string): BrowsySession | undefined {
@@ -379,6 +411,7 @@ export class BrowsySession implements Session, TeamHost {
       records: [],
       raised: [],
       strikes: 0,
+      struck: false,
       outputs: new Map(),
     };
     this.rest = turn.rest;
@@ -436,17 +469,23 @@ export class BrowsySession implements Session, TeamHost {
   private async runTurn(turn: LiveTurn): Promise<void> {
     const { spec } = this.setup;
     const start = { kind: 'task' as const, name: this.path.slice(this.path.lastIndexOf('/') + 1), agent: this.path, taskId: this.id, attrs: { model: spec.model.name, path: this.path, job: spec.name } };
-    await this.telemetry.span(start, async (span) => {
-      span.set({ role: this.level });
-      const result = this.settle(turn, await this.drive(turn).catch((error): Ended => ({ kind: 'failed', error: messageOf(error) })));
-      await this.closeBrowser();
-      await Promise.all(this.kids.map((kid) => kid.queue));
-      span.set({ outcome: result.kind });
-      span.payload({ input: { request: turn.request }, output: result });
-      if (result.kind === 'failed') span.status('error', result.error);
-      else if (result.kind === 'stopped') span.status('cancelled');
-      turn.rest.resolve(result);
-    });
+    // A turn that was cancelled while it waited holds no place, and ends below without doing anything.
+    const placed = this.above ? await this.above.takePlace(turn.abort.signal).then(() => true, () => false) : false;
+    try {
+      await this.telemetry.span(start, async (span) => {
+        span.set({ role: this.level });
+        const result = this.settle(turn, await this.drive(turn).catch((error): Ended => ({ kind: 'failed', error: messageOf(error) })));
+        await this.closeBrowser();
+        await Promise.all(this.kids.map((kid) => kid.queue));
+        span.set({ outcome: result.kind });
+        span.payload({ input: { request: turn.request }, output: result });
+        if (result.kind === 'failed') span.status('error', result.error);
+        else if (result.kind === 'stopped') span.status('cancelled');
+        turn.rest.resolve(result);
+      });
+    } finally {
+      if (placed) this.above?.givePlace();
+    }
   }
 
   private async drive(turn: LiveTurn): Promise<Ended> {
@@ -489,6 +528,7 @@ export class BrowsySession implements Session, TeamHost {
     const calls = said.filter((item): item is ToolCallItem => item.kind === 'tool_call');
     if (calls.length === 0) return { kind: 'answer', answer: said.flatMap((item) => (item.kind === 'message' ? [item.text] : [])).join('\n') };
     const notes: string[] = [];
+    turn.struck = false;
     for (const call of calls) {
       const result = await this.call(turn, call, notes);
       this.add(turn, { kind: 'tool_result', callId: call.id, result, at: this.now() });
@@ -578,8 +618,10 @@ export class BrowsySession implements Session, TeamHost {
     const recent = turn.raised.filter((r) => r.i > record.i - COOLDOWN_ACTIONS).map((r) => r.anomaly);
     const blocked = page ? pageAnomaly(page) : undefined;
     const found = [...detect(turn.records, { recent }), ...(blocked && !recent.some((a) => a.type === 'blocked') ? [blocked] : [])];
-    if (found.some((anomaly) => STUCK.has(anomaly.type))) turn.strikes++;
-    else if (recent.length === 0 && record.ok && PROGRESS.has(record.effect)) turn.strikes = 0;
+    if (found.some((anomaly) => STUCK.has(anomaly.type))) {
+      if (!turn.struck) turn.strikes++;
+      turn.struck = true;
+    } else if (recent.length === 0 && record.ok && PROGRESS.has(record.effect)) turn.strikes = 0;
     for (const anomaly of found) {
       const remedy = remedyFor(anomaly);
       const at = this.now();

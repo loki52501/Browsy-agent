@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BrowsyAgent } from '../src/agent/agent.ts';
-import type { Item, SessionEvent, Session, ToolResult } from '../src/contracts.ts';
+import type { CompleteReply, Item, SessionEvent, Session, ToolResult } from '../src/contracts.ts';
 import { call, calls, fakeBrowser, gate, outputs, results, say, scripted, spec, tool, usage, userTexts } from './agentKit.ts';
 
 const collect = async (session: Session): Promise<SessionEvent[]> => {
@@ -271,6 +271,15 @@ test('with no budget a long run is not cut short, but a session that keeps faili
   assert.ok(click.ran.length < 30, 'it did not run the whole script');
   const told = model.requests.flatMap(userTexts).filter((text) => text.startsWith('[Supervisor]'));
   assert.match(told[0] ?? '', /^\[Supervisor\] .*failed/);
+});
+
+test('one reply with many failing calls is one warning: the model reads it and can change course before it counts as stuck', async () => {
+  const click = tool('click', (): ToolResult => ({ kind: 'error', errorClass: 'stale_ref', message: 'gone' }));
+  const many = (): CompleteReply => calls(...Array.from({ length: 12 }, (_, i): [string, Record<string, unknown>] => ['click', { ref: `e${i}` }]));
+  const model = scripted([many, (req) => say(userTexts(req).filter((text) => text.startsWith('[Supervisor]')).length > 0 ? 'I will try another way.' : 'unwarned')]);
+  const session = new BrowsyAgent(spec({ model, tools: [click] })).start('click them all');
+  assert.deepEqual(await session.result(), { kind: 'done', answer: 'I will try another way.' });
+  assert.equal(click.ran.length, 12);
 });
 
 test('events replays what happened, then follows until the session ends', async () => {

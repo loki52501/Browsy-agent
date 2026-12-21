@@ -15,7 +15,7 @@ export interface TeamHost {
 /** What a session hands its tools: the contract's context, and the session's team for the team tools. */
 export type TeamContext = ToolContext & { team: TeamHost };
 
-/** Why the tree refused a new agent: no team, a level that is not below the parent's, or too many at once. */
+/** Why the tree refused a new agent: no team, or a level that is not below the parent's. */
 export class TeamRefusal extends Error {}
 
 const failure = (errorClass: string, message: string): ToolResult => ({ kind: 'error', errorClass, message });
@@ -138,7 +138,7 @@ export function teamTool(members: Agent[]): Tool {
     name: 'team',
     description: [
       'Your team of agents. Each works on its own and answers later.',
-      `start: put an agent on a task; it returns at once with the agent's path. You can start: ${roster || 'none'}. Give each a short name that says what it does.`,
+      `start: put an agent on a task; it returns at once with the agent's path. You can start: ${roster || 'none'}. Give each a short name that says what it does. Start as many as the work needs: when more are started than can run side by side, the rest begin as the first ones finish.`,
       'wait: wait for agents to finish and read their answers (all of your team unless you give names; until "any" returns at the first to finish).',
       'message: send an agent more instructions. interrupt: stop an agent. list: see your team.',
     ].join('\n'),
