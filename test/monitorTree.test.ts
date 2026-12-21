@@ -207,6 +207,26 @@ describe('a model that makes its own requests', () => {
   });
 });
 
+describe('watching spans', () => {
+  test('onSpan hands a listener each span as it is recorded; a listener that throws changes nothing, and one that left hears no more', async () => {
+    const monitor = await monitorOn();
+    const heard: string[] = [];
+    monitor.onSpan(() => {
+      throw new Error('a broken watcher');
+    });
+    const leave = monitor.onSpan((span) => void heard.push(`${span.kind}:${span.name}`));
+    const run = (slug: string) => new BrowsyAgent(spec({ model: chatOn(monitor.router(scriptedRouter({ go: [() => say('ok')] })), choice) }), { telemetry: monitor.telemetry }).start('go', { slug });
+    const first = run('first');
+    assert.deepEqual(await first.result(), { kind: 'done', answer: 'ok' });
+    await monitor.flush();
+    assert.deepEqual(heard, ['llm:loop', 'turn:turn 1', 'task:first']);
+    assert.equal((await monitor.store.listSpans(first.id)).length, 3, 'the spans are stored all the same');
+    leave();
+    await run('second').result();
+    assert.equal(heard.length, 3);
+  });
+});
+
 // ---------- trace totals ----------
 
 describe('trace totals', () => {
