@@ -17,7 +17,8 @@ export type Evidence = {
   text: string;
 };
 
-export type Diagnosis = { kind: FixKind; what: string; change: string };
+/** For a learned tool, `tool` names it and gives the text its final page shows when it did its job. */
+export type Diagnosis = { kind: FixKind; what: string; change: string; tool?: { name: string; success: string } };
 
 export interface Fixer {
   /** Reads the flag's run and the payloads of its evidence spans. */
@@ -45,8 +46,10 @@ Find the one cause, then choose one kind of fix:
 
 A learned tool must never cover for a gap in the core. If a better core tool would have handled this on any site, set "coreGap" to true and choose bug_report.
 
+For a learned_tool, also give "tool": its name in lower case with underscores, and "success", a short text the page shows once the tool has done its job.
+
 Answer with one JSON object and nothing else:
-{"kind": "site_note" | "learned_tool" | "bug_report", "what": "what went wrong, in plain words", "change": "the fix", "coreGap": true | false}`;
+{"kind": "site_note" | "learned_tool" | "bug_report", "what": "what went wrong, in plain words", "change": "the fix", "coreGap": true | false, "tool": "name", "success": "text"}`;
 
 /** The fixer agent's output shape, for its AgentSpec. */
 export const FIXER_OUTPUT: Record<string, unknown> = {
@@ -56,6 +59,8 @@ export const FIXER_OUTPUT: Record<string, unknown> = {
     what: { type: 'string' },
     change: { type: 'string' },
     coreGap: { type: 'boolean' },
+    tool: { type: 'string' },
+    success: { type: 'string' },
   },
   required: ['kind', 'what', 'change', 'coreGap'],
   additionalProperties: false,
@@ -121,7 +126,8 @@ function decisionOf(result: SessionResult): Diagnosis & { coreGap: boolean } {
   if (!isObject(raw) || !FIX_KINDS.includes(raw.kind as FixKind) || typeof raw.what !== 'string' || !raw.what.trim() || typeof raw.change !== 'string' || !raw.change.trim()) {
     throw new FixerFailed('bad_answer', `The fixer's answer is not a diagnosis: ${result.answer.slice(0, 200)}`);
   }
-  return { kind: raw.kind as FixKind, what: raw.what.trim(), change: raw.change.trim(), coreGap: raw.coreGap === true };
+  const tool = raw.kind === 'learned_tool' && typeof raw.tool === 'string' && raw.tool.trim() && typeof raw.success === 'string' && raw.success.trim() ? { name: raw.tool.trim(), success: raw.success.trim() } : undefined;
+  return { kind: raw.kind as FixKind, what: raw.what.trim(), change: raw.change.trim(), coreGap: raw.coreGap === true, ...(tool ? { tool } : {}) };
 }
 
 export function createFixer(deps: { agent: Agent; traces: TraceSource; stuckMs?: number }): Fixer {
@@ -159,7 +165,9 @@ export function createFixer(deps: { agent: Agent; traces: TraceSource; stuckMs?:
     try {
       const decision = decisionOf(await Promise.race([session.result(), stuck]));
       const core = evidence.coreFailures.map((span) => `${span.kind} ${lineOf(span)}`);
-      if (decision.kind !== 'learned_tool' || (!decision.coreGap && core.length === 0)) return { kind: decision.kind, what: decision.what, change: decision.change };
+      if (decision.kind !== 'learned_tool' || (!decision.coreGap && core.length === 0)) {
+        return { kind: decision.kind, what: decision.what, change: decision.change, ...(decision.tool ? { tool: decision.tool } : {}) };
+      }
       return {
         kind: 'bug_report',
         what: decision.what,
@@ -175,8 +183,8 @@ export function createFixer(deps: { agent: Agent; traces: TraceSource; stuckMs?:
     collect,
     diagnose,
     async propose(flag) {
-      const diagnosis = await diagnose(await collect(flag));
-      return { id: `fix-${randomUUID()}` as FixId, flag: flag.id, ...diagnosis, status: 'proposed' };
+      const { kind, what, change } = await diagnose(await collect(flag));
+      return { id: `fix-${randomUUID()}` as FixId, flag: flag.id, kind, what, change, status: 'proposed' };
     },
   };
 }

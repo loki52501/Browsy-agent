@@ -1,8 +1,10 @@
 // The crew for one request: an orchestrator with no browser, which gets the work done through the
 // subordinates and workers it starts. All three are the one Agent class; a level is its tools.
-import type { Model, Outcome, ToolRegistry } from '../contracts.ts';
+import type { AgentSpec, Model, Outcome, StartOptions, Tool, ToolRegistry } from '../contracts.ts';
 import type { Telemetry } from '../monitor/Telemetry.ts';
-import { BrowsyAgent } from './agent.ts';
+import { hostOf } from '../tools/registry.ts';
+import { BrowsyAgent, type AgentDeps } from './agent.ts';
+import type { BrowsySession } from './session.ts';
 
 export type CrewOptions = {
   /** The tools of each level: coreRegistry({ filesDir }), with any learned tools added. */
@@ -16,6 +18,8 @@ export type CrewOptions = {
   telemetry?: Telemetry;
   /** Added to every agent's instructions: who the person is, or what this run must not do. */
   notes?: string;
+  /** What the tool library's notes say about a site, given to a worker whose task names it. */
+  siteNotes?: (site: string) => string[];
 };
 
 /** The most browsers Notte has been seen to run side by side for one team (explore/imax). */
@@ -59,12 +63,48 @@ const ORCHESTRATOR = [
   ANSWER,
 ];
 
+/** Addresses and bare host names in a task: "https://www.fandango.com/x" and "fandango.com" are both fandango.com. */
+const SITE = /\bhttps?:\/\/[^\s"'<>)]+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi;
+export const sitesIn = (text: string): string[] => [...new Set([...text.matchAll(SITE)].map((m) => hostOf(m[0])))];
+
+/**
+ * A worker whose tools are chosen when it starts: the core worker tools and the learned tools of
+ * each site its task names, with the site notes for them. A task that names no site gets the core tools.
+ */
+class SiteWorker extends BrowsyAgent {
+  private readonly registry: ToolRegistry;
+  private readonly deps: AgentDeps;
+  private readonly siteNotes: (site: string) => string[];
+
+  constructor(spec: AgentSpec, deps: AgentDeps, registry: ToolRegistry, siteNotes: (site: string) => string[]) {
+    super(spec, deps);
+    this.registry = registry;
+    this.deps = deps;
+    this.siteNotes = siteNotes;
+  }
+
+  override start(input: string, opts: StartOptions = {}): BrowsySession {
+    const sites = sitesIn(input);
+    if (sites.length === 0) return super.start(input, opts);
+    const tools = new Map<string, Tool>();
+    for (const site of sites) for (const tool of this.registry.forLevel('worker', site)) tools.set(tool.name, tool);
+    const notes = sites.flatMap((site) => this.siteNotes(site).map((note) => `On ${site}: ${note}`));
+    const instructions = notes.length > 0 ? `${this.spec.instructions}\nWhat earlier agents learned about this site:\n${notes.join('\n')}` : this.spec.instructions;
+    return new BrowsyAgent({ ...this.spec, instructions, tools: [...tools.values()] }, this.deps).start(input, opts);
+  }
+}
+
 /** The orchestrator for one request. Each call builds a fresh crew, so a request shares nothing with the one before. */
 export function createCrew(opts: CrewOptions): BrowsyAgent {
   const { tools, model, telemetry } = opts;
   const atOnce = opts.atOnce ?? AT_ONCE;
   const instructions = (lines: string[]): string => [...lines, ...(opts.notes ? [opts.notes] : [])].join('\n');
-  const worker = new BrowsyAgent({ name: 'worker', level: 'worker', instructions: instructions(WORKER), model, tools: tools.forLevel('worker'), team: { on: false } }, { telemetry });
+  const worker = new SiteWorker(
+    { name: 'worker', level: 'worker', instructions: instructions(WORKER), model, tools: tools.forLevel('worker'), team: { on: false } },
+    { telemetry },
+    tools,
+    opts.siteNotes ?? (() => []),
+  );
   const subordinate = new BrowsyAgent(
     { name: 'subordinate', level: 'subordinate', instructions: instructions(SUBORDINATE), model, tools: tools.forLevel('subordinate'), team: { on: true, atOnce } },
     { telemetry, members: [worker] },

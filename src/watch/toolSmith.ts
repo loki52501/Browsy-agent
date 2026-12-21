@@ -25,8 +25,8 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const slug = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 const lit = (value: unknown): string => JSON.stringify(value);
 
-/** `textbox "Search"`, the label the agent records for a step on an element. */
-const ELEMENT_LABEL = /^(\w+) "(.*)"$/s;
+/** The element a step used, from the label the agent records: the tool's first line, `type e2 (textbox "Search"): ok.`, or a bare `textbox "Search"`. */
+const ELEMENT_LABEL = /^(?:\w+ e\d+ \((\w+) "(.*)"\)[:.]|(\w+) "(.*)"$)/s;
 
 const HELPERS = `const refOf = async (browser, role, name) => {
   const element = (await browser.observe()).elements.find((e) => e.role === role && e.name === name);
@@ -44,7 +44,8 @@ type Built = { lines: string[]; inputs: Record<string, { type: 'string'; descrip
 function lineFor(span: SpanRecord, action: Record<string, unknown>, built: Built): string | null {
   const tool = typeof action.tool === 'string' ? action.tool : span.name;
   if (span.attrs.effect === 'read' || tool === 'snapshot') return null;
-  const element = ELEMENT_LABEL.exec(typeof span.attrs.label === 'string' ? span.attrs.label : '');
+  const found = ELEMENT_LABEL.exec(typeof span.attrs.label === 'string' ? span.attrs.label : '');
+  const element = found ? [found[0], found[1] ?? found[3] ?? '', found[2] ?? found[4] ?? ''] : null;
   const target = (): string => {
     if (!element) throw new Error(`Step "${tool}" does not say which element it used, so it cannot be repeated.`);
     return `await refOf(browser, ${lit(element[1])}, ${lit(element[2])})`;

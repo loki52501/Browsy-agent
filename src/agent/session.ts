@@ -573,7 +573,8 @@ export class BrowsySession implements Session, TeamHost {
   private async run(turn: LiveTurn, tool: Tool, call: ToolCallItem, approved: string | undefined, notes: string[]): Promise<ToolResult> {
     const { signal } = turn.abort;
     const before = this.page;
-    const browser = tool.family === 'browser' ? this.browser : undefined;
+    // A learned tool drives the browser too, so the page is read after it as after any browser tool.
+    const browser = tool.family === 'browser' || tool.family === 'learned' ? this.browser : undefined;
     const ran = await this.telemetry.span({ kind: 'tool', name: tool.name, site: siteOf(before?.url), attrs: this.who() }, async (span): Promise<{ result: ToolResult; record?: StepRecord; after?: Observation }> => {
       const ctx: TeamContext = { session: this.id, path: this.path, level: this.level, signal, team: this, ...(this.browser ? { browser: this.browser } : {}), ...(approved ? { approved } : {}) };
       const result = await untilAborted(tool.run(call.args, ctx), signal).catch((error): ToolResult => {

@@ -52,7 +52,7 @@ const searchRun = (): Recorded[] => [
   { action: { tool: 'navigate', url: `${site.url}/` }, label: `navigate ${site.url}/`, effect: 'navigated' },
   { action: { tool: 'snapshot' }, effect: 'read' },
   { action: { tool: 'type', ref: 'e9', text: 'oops' }, label: 'e9', status: 'error' },
-  { action: { tool: 'type', ref: 'e2', text: 'red shoes', submit: true }, label: 'textbox "Search"', effect: 'navigated' },
+  { action: { tool: 'type', ref: 'e2', text: 'red shoes', submit: true }, label: 'type e2 (textbox "Search"): ok.', effect: 'navigated' },
 ];
 
 test('a working run becomes a draft tool: its steps as code, what it typed as an input, switched off', async () => {

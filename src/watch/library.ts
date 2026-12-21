@@ -17,6 +17,8 @@ export interface FileToolLibrary extends ToolLibrary {
   versions(name?: string): ToolVersion[];
   /** False while the switch for all learned tools is off. */
   allOn(): boolean;
+  /** Every site note, oldest first. */
+  notes(): SiteNote[];
 }
 
 /** A name every model provider accepts as a function name. */
@@ -103,5 +105,6 @@ export function openToolLibrary(opts: { file?: string; now?: () => number } = {}
     get: (id) => structuredClone(versions.get(id)),
     versions: (name) => structuredClone([...versions.values()].filter((v) => name === undefined || v.name === name)),
     allOn: () => allOn,
+    notes: () => structuredClone(notes),
   };
 }

@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { BrowsyAgent } from './agent/agent.ts';
 import { createCrew } from './agent/crew.ts';
 import { createOutcome, DEFAULT_RUBRIC } from './agent/outcome.ts';
 import { localChrome } from './browser/local.ts';
@@ -18,9 +19,14 @@ import { createMonitor } from './monitor/index.ts';
 import { startPanel } from './panel/server.ts';
 import { createRunner } from './runner.ts';
 import { openStore } from './store.ts';
-import { coreRegistry } from './tools/index.ts';
+import { coreTools } from './tools/index.ts';
 import { openBaselines } from './watch/baseline.ts';
+import { createFixer, FIXER_INSTRUCTIONS, FIXER_OUTPUT } from './watch/fixer.ts';
+import { learnedTools } from './watch/learned.ts';
+import { openToolLibrary } from './watch/library.ts';
 import { createWatchMonitor } from './watch/monitor.ts';
+import { createRepair } from './watch/repair.ts';
+import { createToolSmith } from './watch/toolSmith.ts';
 import { catscanTraces } from './watch/traces.ts';
 
 export type Service = {
@@ -77,7 +83,10 @@ export async function startService(env: Record<string, string | undefined>, log:
 
   // Files the person sends are saved here, and only files in here can be read or uploaded by a tool.
   const filesDir = join(config.dataDir, 'files');
-  const tools = coreRegistry({ filesDir });
+  // Learned tools from the library sit beside the core tools; a worker gets those of the sites its task names.
+  const library = openToolLibrary({ file: join(config.dataDir, 'watch', 'library.jsonl') });
+  const learned = learnedTools({ library, core: coreTools({ filesDir }) });
+  for (const line of await learned.refresh()) log(`Learned tool not loaded: ${line}`);
   const users = new Map<number, UserStore>();
   const userOf = (chatId: number): UserStore => {
     let user = users.get(chatId);
@@ -89,7 +98,7 @@ export async function startService(env: Record<string, string | undefined>, log:
     browser,
     // One orchestrator per request, on the model the task was created with; the judge model checks its answer.
     agent: (task) =>
-      createCrew({ tools, model: modelFor(task.model), outcome: createOutcome({ rubric: DEFAULT_RUBRIC, model: modelFor(store.state().models.judge) }), telemetry: monitor.telemetry }),
+      createCrew({ tools: learned.registry(), siteNotes: learned.notes, model: modelFor(task.model), outcome: createOutcome({ rubric: DEFAULT_RUBRIC, model: modelFor(store.state().models.judge) }), telemetry: monitor.telemetry }),
     telemetry: monitor.telemetry,
     // What was said and done goes into the person's history, which searchHistory reads.
     onItem: (task, session, item) => void userOf(task.channel.chatId).remember(session, item).catch((err: unknown) => console.error(`Could not remember an item of task ${task.id}:`, err)),
@@ -108,15 +117,33 @@ export async function startService(env: Record<string, string | undefined>, log:
   const gateway = createGateway({ store, channel, control: runner, judge, router });
   const panel = await startPanel({ store, control: runner, router, port: config.panelPort, monitor: monitor.api });
 
-  // The watch monitor reads each span as it lands and judges a task once its answer has gone out.
-  // It works from its own queue, so nothing here waits on it, and what fails in it stays in it.
+  // BROWSY_WATCH=on: the watch monitor reads each span as it lands and judges a task once its answer
+  // has gone out; then the fixer takes each open flag of that task. Both work from their own queues,
+  // so nothing here waits on them, and what fails in them stays in them.
   const stopWatching: (() => void)[] = [];
-  if (monitor.store) {
+  const watching = env.BROWSY_WATCH === 'on' && monitor.store !== null;
+  if (watching && monitor.store) {
+    const traces = catscanTraces(monitor.store);
     const watch = createWatchMonitor({
-      traces: catscanTraces(monitor.store),
+      traces,
       baselines: openBaselines(join(config.dataDir, 'watch', 'baselines.jsonl')),
       sessions: (id) => runner.session(id),
       file: join(config.dataDir, 'watch', 'flags.jsonl'),
+    });
+    const fixerAgent = new BrowsyAgent(
+      { name: 'fixer', level: 'orchestrator', instructions: FIXER_INSTRUCTIONS, model: modelFor(store.state().models.judge), tools: [], output: FIXER_OUTPUT, team: { on: false } },
+      { telemetry: monitor.telemetry },
+    );
+    const repair = createRepair({
+      monitor: watch,
+      fixer: createFixer({ agent: fixerAgent, traces }),
+      smith: createToolSmith({ traces }),
+      library,
+      learned,
+      browser,
+      telemetry: monitor.telemetry,
+      file: join(config.dataDir, 'watch', 'fixes.jsonl'),
+      log,
     });
     const judged = new Set<TaskId>();
     stopWatching.push(
@@ -130,6 +157,7 @@ export async function startService(env: Record<string, string | undefined>, log:
         void monitor
           .flush()
           .then(() => watch.judge(task.id))
+          .then(() => repair.repair(task.id))
           .catch(() => undefined);
       }),
     );
@@ -154,6 +182,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   log(`Browsy is running. Panel: ${panel.url}`);
   log(`Browser: ${browser.name}. Lead model: ${chosen.lead.endpoint}:${chosen.lead.model}. Judge model: ${chosen.judge.endpoint}:${chosen.judge.model}.`);
   log(paired ? 'Telegram: listening.' : 'Telegram: pairing mode. Message the bot to get your chat id.');
+  log(watching ? 'Watch and fix: on.' : 'Watch and fix: off (set BROWSY_WATCH=on).');
   log(monitor.mode === 'on' ? `Monitoring: on. Read it at ${panel.url}/monitor or with: node scripts/monitor-report.ts last` : 'Monitoring: off (MONITOR=off).');
 
   return {
