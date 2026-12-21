@@ -19,6 +19,16 @@ export function createRouter(endpoints: ModelEndpoint[]): ModelRouter {
   };
 }
 
+/**
+ * One of the router's endpoints as an endpoint of its own. A Model built on it calls through the router,
+ * so whatever is wrapped around the router (CATScan's model spans) sees every call the Model makes.
+ */
+export function endpointOf(router: Pick<ModelRouter, 'complete' | 'endpoints'>, name: string): ModelEndpoint {
+  const info = router.endpoints().find((endpoint) => endpoint.name === name);
+  if (!info) throw new Error(`Unknown model endpoint "${name}". Configured: ${router.endpoints().map((e) => e.name).join(', ') || 'none'}.`);
+  return { ...info, complete: (model, req) => router.complete({ endpoint: name, model }, req) };
+}
+
 /** ANTHROPIC_BASE_URL is deliberately not read: on the dev machine it points at an unrelated proxy. */
 export function endpointsFromEnv(env: Record<string, string | undefined>): ModelEndpoint[] {
   const endpoints: ModelEndpoint[] = [];

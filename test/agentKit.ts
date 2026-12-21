@@ -1,7 +1,9 @@
 // Scripted parts for the Agent and Session tests: a Model that plays a script, tools that do what a test
 // says, and a browser whose page a test sets. Nothing here costs money or opens a real browser.
-import type { AgentSpec, BrowserProvider, CompleteReply, CompleteRequest, Item, Model, Observation, Tool, ToolContext, ToolResult } from '../src/contracts.ts';
+import type { Action, AgentSpec, BrowserProvider, CompleteReply, CompleteRequest, Item, Model, ModelChoice, ModelRouter, Observation, Tool, ToolContext, ToolResult } from '../src/contracts.ts';
 import { LEVELS } from '../src/contracts.ts';
+import { ChatModel } from '../src/models/chatModel.ts';
+import { endpointOf } from '../src/models/router.ts';
 
 export const usage = { input: 100, output: 10, cached: 0, costUsd: 0.01, ms: 5 };
 let callId = 0;
@@ -84,6 +86,23 @@ export function tool(name: string, run?: (args: Record<string, unknown>, ctx: To
     ...over,
   };
 }
+
+/** A browser tool for a fake browser: one action on the session's browser, answered in one line. Any level may hold it. */
+export const pageTool = (name: Action['tool'], toAction: (args: Record<string, unknown>) => Action): FakeTool =>
+  tool(
+    name,
+    async (args, ctx) => {
+      if (!ctx.browser) return { kind: 'error', errorClass: 'no_browser', message: 'This agent has no browser.' };
+      const result = await ctx.browser.act(toAction(args));
+      return result.ok ? { kind: 'ok', output: `${name}: ok.` } : { kind: 'error', errorClass: result.errorClass, message: result.message };
+    },
+    { family: 'browser' },
+  );
+export const navigateTool = (): FakeTool => pageTool('navigate', (args) => ({ tool: 'navigate', url: String(args.url) }));
+export const clickTool = (): FakeTool => pageTool('click', (args) => ({ tool: 'click', ref: String(args.ref) }));
+
+/** A Model on one endpoint of `router`, as the service builds it: its calls go through the router and whatever wraps it. */
+export const chatOn = (router: Pick<ModelRouter, 'complete' | 'endpoints'>, choice: ModelChoice): Model => new ChatModel({ endpoint: endpointOf(router, choice.endpoint), model: choice.model });
 
 export const spec = (over: Partial<AgentSpec> & Pick<AgentSpec, 'model'>): AgentSpec => ({ name: 'worker', level: 'worker', instructions: 'Do the task.', tools: [], team: { on: false }, ...over });
 

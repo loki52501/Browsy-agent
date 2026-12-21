@@ -17,14 +17,18 @@ const OPENAI_PRICES: Readonly<Record<string, Price>> = {
   'gpt-5.4-mini': { input: 0.75, output: 4.5, cached: 0.075 },
 };
 
-/** The price given, or the list price of a known model. An unknown model needs a price, so cost is never silently zero. */
-export function listPrice(model: string, given?: Price): Price {
-  if (given) return given;
+/** The list price of a model this file knows, Claude or OpenAI. */
+export function knownPrice(model: string): Price | undefined {
   const claude = priceFor(model)?.pricing;
   if (claude && claude.inputPerMTok !== null && claude.outputPerMTok !== null) {
     return { input: claude.inputPerMTok, output: claude.outputPerMTok, ...(typeof claude.cacheReadPerMTok === 'number' ? { cached: claude.cacheReadPerMTok } : {}) };
   }
-  const openai = OPENAI_PRICES[model];
-  if (!openai) throw new Error(`No list price is known for model "${model}". Pass its price (USD per million tokens) when creating the model.`);
-  return openai;
+  return OPENAI_PRICES[model];
+}
+
+/** The price given, or the list price of a known model. An unknown model needs a price, so cost is never silently zero. */
+export function listPrice(model: string, given?: Price): Price {
+  const price = given ?? knownPrice(model);
+  if (!price) throw new Error(`No list price is known for model "${model}". Pass its price (USD per million tokens) when creating the model.`);
+  return price;
 }

@@ -1,16 +1,20 @@
 import { join } from 'node:path';
-import { runTask } from './agent/loop.ts';
+import { createCrew } from './agent/crew.ts';
+import { createOutcome, DEFAULT_RUBRIC } from './agent/outcome.ts';
 import { localChrome } from './browser/local.ts';
 import { notteBrowser } from './browser/notte.ts';
 import { createTelegramChannel } from './channels/telegram.ts';
 import { readConfig } from './config.ts';
-import type { EventStore, Inbound, TaskId } from './contracts.ts';
+import type { EventStore, Inbound, Model, ModelChoice, TaskId } from './contracts.ts';
 import { createGateway } from './gateway.ts';
-import { createRouter, endpointsFromEnv, modelJudge } from './models/router.ts';
+import { ChatModel } from './models/chatModel.ts';
+import { knownPrice } from './models/prices.ts';
+import { createRouter, endpointOf, endpointsFromEnv, modelJudge } from './models/router.ts';
 import { createMonitor } from './monitor/index.ts';
 import { startPanel } from './panel/server.ts';
 import { createRunner } from './runner.ts';
 import { openStore } from './store.ts';
+import { coreRegistry } from './tools/index.ts';
 
 export type Service = {
   panelUrl: string;
@@ -43,7 +47,25 @@ export async function startService(env: Record<string, string | undefined>, log:
     config.browser.kind === 'notte'
       ? monitor.browser(notteBrowser({ apiKey: config.browser.apiKey, proxies: false, onSession: (sessionId) => monitor.telemetry.annotate({ sessionId }) }), { proxies: false })
       : monitor.browser(localChrome({ headless: config.browser.headless }), { headless: config.browser.headless });
-  const runner = createRunner({ store, router, browser, runTask, maxSteps: config.maxSteps, telemetry: monitor.telemetry });
+  // Each Model calls through the monitored router, so its calls are model spans with tokens and cost.
+  const unpriced = new Set<string>();
+  const modelFor = (choice: ModelChoice): Model => {
+    const price = knownPrice(choice.model);
+    if (!price && !unpriced.has(choice.model)) {
+      unpriced.add(choice.model);
+      log(`No list price is known for model "${choice.model}": its sessions count tokens but no cost. Set MONITOR_PRICES to price it in CATScan.`);
+    }
+    return new ChatModel({ endpoint: endpointOf(router, choice.endpoint), model: choice.model, price: price ?? { input: 0, output: 0 } });
+  };
+  const tools = coreRegistry({ filesDir: join(config.dataDir, 'files') });
+  const runner = createRunner({
+    store,
+    browser,
+    // One orchestrator per request, on the model the task was created with; the judge model checks its answer.
+    agent: (task) =>
+      createCrew({ tools, model: modelFor(task.model), outcome: createOutcome({ rubric: DEFAULT_RUBRIC, model: modelFor(store.state().models.judge) }), telemetry: monitor.telemetry }),
+    telemetry: monitor.telemetry,
+  });
   runner.recover();
 
   const channel = monitor.channel(

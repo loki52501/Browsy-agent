@@ -1,12 +1,13 @@
-// CATScan on Browsy's real parts: the agent loop, runner, gateway and taps, with a scripted model and a
+// CATScan on Browsy's real parts: the crew, runner, gateway and taps, with a scripted model and a
 // fake browser. One request with several agents is one trace whose task spans form the agent tree.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { runTask } from '../src/agent/loop.ts';
-import type { Action, BrowserProvider, Channel, ChannelRef, EventBody, Inbound, Inbox, ModelReply, ModelRequest, Observation, Task, TaskId } from '../src/contracts.ts';
+import { BrowsyAgent } from '../src/agent/agent.ts';
+import { createCrew } from '../src/agent/crew.ts';
+import type { Action, BrowserProvider, Channel, ChannelRef, Inbound, ModelReply, ModelRequest, Observation, TaskId } from '../src/contracts.ts';
 import { createGateway } from '../src/gateway.ts';
 import { createRouter } from '../src/models/router.ts';
 import { createMonitor, type Monitor } from '../src/monitor/index.ts';
@@ -14,9 +15,10 @@ import type { SpanRecord } from '../src/monitor/model.ts';
 import { createMemoryTelemetry } from '../src/monitor/store/memory.ts';
 import { summarize } from '../src/monitor/summary.ts';
 import { buildReport } from '../scripts/monitor-report.ts';
-import { traceTaskDeps } from '../src/monitor/taps/task.ts';
 import { createRunner } from '../src/runner.ts';
 import { openStore } from '../src/store.ts';
+import { createRegistry } from '../src/tools/registry.ts';
+import { chatOn, clickTool, navigateTool, spec } from './agentKit.ts';
 
 const dirs: string[] = [];
 after(() => {
@@ -35,8 +37,11 @@ async function monitorOn(env: Record<string, string> = {}): Promise<Monitor & { 
 
 const usage = { input: 1_200, output: 80, cached: 1_000 };
 const call = (name: string, args: Record<string, unknown> = {}): ModelReply => ({ text: '', calls: [{ id: '', name, args }], usage, stop: 'tool' });
+const say = (text: string): ModelReply => ({ text, calls: [], usage, stop: 'end' });
+const team = (action: string, args: Record<string, unknown> = {}): ModelReply => call('team', { action, ...args });
+const choice = { endpoint: 'fake', model: 'claude-opus-5-5' };
 
-/** A router whose one endpoint plays each agent's script, chosen by the agent's task request. */
+/** A router whose one endpoint plays each agent's script, chosen by the task the agent was started on. */
 function scriptedRouter(scripts: Record<string, Array<(req: ModelRequest) => ModelReply>>) {
   const turns = new Map<string, number>();
   return createRouter([
@@ -46,7 +51,7 @@ function scriptedRouter(scripts: Record<string, Array<(req: ModelRequest) => Mod
       contextTokens: 100_000,
       async complete(_model, req) {
         const first = req.messages[0];
-        const request = first && first.role === 'user' ? (/^Task: (.*)$/m.exec(first.text)?.[1] ?? '') : '';
+        const request = first && first.role === 'user' ? first.text : '';
         const script = scripts[request];
         assert.ok(script, `no script for "${request}"`);
         const n = turns.get(request) ?? 0;
@@ -89,15 +94,6 @@ function fakeBrowser(onSession?: (sessionId: string) => void): BrowserProvider {
   };
 }
 
-const answers = (...texts: string[]): Inbox => ({
-  drain: () => [],
-  next: async () => texts.shift() ?? 'go on',
-});
-
-function task(id: string, request: string): Task {
-  return { id: id as TaskId, title: id, request, channel: { kind: 'telegram', chatId: 1 }, status: 'running', model: { endpoint: 'fake', model: 'claude-opus-5-5' }, steps: 0, createdAt: Date.now(), updatedAt: Date.now() };
-}
-
 const byName = (spans: SpanRecord[], kind: SpanRecord['kind'], name: string): SpanRecord => {
   const found = spans.find((s) => s.kind === kind && s.name === name);
   assert.ok(found, `no ${kind} span "${name}" in ${spans.map((s) => `${s.kind}:${s.name}`).join(', ')}`);
@@ -108,138 +104,80 @@ const childrenOf = (spans: SpanRecord[], parent: SpanRecord) => spans.filter((s)
 // ---------- the agent tree ----------
 
 describe('the agent tree', () => {
-  test('an orchestrator, a subordinate it started and a worker started after the subordinate ended are one trace of three levels', async () => {
+  test('a crew of three levels is one trace: each agent a task span under the one that started it, with its own model calls and browser', async () => {
     const monitor = await monitorOn();
     const router = monitor.router(
       scriptedRouter({
-        'find the shows': [() => call('navigate', { url: 'https://shop.test/about' }), () => call('done', { answer: '{"shows":["7pm"]}' })],
-        'check the 7pm show': [() => call('click', { ref: 'e1' }), () => call('done', { answer: 'row K is free' })],
+        'find the shows': [() => team('start', { agent: 'subordinate', name: 'Dune lead', task: 'find the Dune shows' }), () => team('wait'), () => say('Dune at 7pm, row K is free.')],
+        'find the Dune shows': [() => team('start', { agent: 'worker', name: 'Dune 7pm', task: 'check the 7pm show' }), () => team('wait'), () => say('7pm: row K is free')],
+        'check the 7pm show': [() => call('click', { ref: 'e1' }), () => say('row K is free')],
       }),
     );
-    const agentDeps = (t: Task) =>
-      traceTaskDeps(
-        {
-          task: t,
-          complete: (req) => router.complete(t.model, req),
-          // As the service wires Notte: the provider tells its session id, which lands on the engine span that opened it.
-          browser: monitor.browser(fakeBrowser((sessionId) => monitor.telemetry.annotate({ sessionId })), { proxies: false }),
-          emit: () => undefined,
-          inbox: answers(),
-          signal: new AbortController().signal,
-          maxSteps: 10,
-          contextTokens: 100_000,
-        },
-        monitor.telemetry,
-      );
+    // As the service wires it: the provider tells its session id, which lands on the engine span that opened it.
+    const browser = monitor.browser(fakeBrowser((sessionId) => monitor.telemetry.annotate({ sessionId })), { proxies: false });
+    const crew = createCrew({ tools: createRegistry([{ ...clickTool(), levels: ['worker'] }]), model: chatOn(router, choice), telemetry: monitor.telemetry });
 
-    const outcomes = await monitor.telemetry.trace({ traceId: 'run-1', name: 'IMAX run' }, async () => {
-      const lead = await runTask(agentDeps(task('Dune lead', 'find the shows')));
-      // The worker starts after the lead has ended, from the lead's findings.
-      const worker = await monitor.telemetry.underAgent('Dune lead', () => runTask(agentDeps(task('Dune 7pm', 'check the 7pm show'))));
-      return [lead, worker];
-    });
+    const session = await monitor.telemetry.inTrace('run-1', async () => crew.start('find the shows', { browser, slug: 'IMAX run' }));
+    assert.deepEqual(await session.result(), { kind: 'done', answer: 'Dune at 7pm, row K is free.' });
     await monitor.flush();
 
-    assert.deepEqual(outcomes.map((o) => o.kind), ['done', 'done']);
     const spans = await monitor.store.listSpans('run-1');
-    const root = byName(spans, 'task', 'IMAX run');
-    const lead = byName(spans, 'task', 'Dune lead');
-    const worker = byName(spans, 'task', 'Dune 7pm');
-    assert.deepEqual([root.parentSpanId, root.agent, root.attrs.role, root.attrs.level], [null, 'orchestrator', 'orchestrator', 1]);
-    assert.deepEqual([lead.parentSpanId, lead.agent, lead.attrs.role, lead.attrs.level, lead.attrs.taskId], [root.spanId, 'Dune lead', 'subordinate', 2, 'Dune lead']);
-    assert.deepEqual([worker.parentSpanId, worker.agent, worker.attrs.role, worker.attrs.level], [lead.spanId, 'Dune 7pm', 'worker', 3]);
-    assert.ok(worker.startedAt >= lead.startedAt + lead.durationMs, 'the worker ran after its lead ended');
+    const root = byName(spans, 'task', 'imax-run');
+    const lead = byName(spans, 'task', 'dune-lead');
+    const worker = byName(spans, 'task', 'dune-7pm');
+    assert.deepEqual([root.parentSpanId, root.agent, root.attrs.role, root.attrs.level], [null, '/imax-run', 'orchestrator', 1]);
+    assert.deepEqual([lead.parentSpanId, lead.agent, lead.attrs.role, lead.attrs.level], [root.spanId, '/imax-run/dune-lead', 'subordinate', 2]);
+    assert.deepEqual([worker.parentSpanId, worker.agent, worker.attrs.role, worker.attrs.level], [lead.spanId, '/imax-run/dune-lead/dune-7pm', 'worker', 3]);
     assert.ok(spans.every((s) => s.traceId === 'run-1'), 'every span is in the one trace');
 
-    // Each agent's turns, model calls and browser work are its own, under its task span.
-    for (const agent of [lead, worker]) {
-      const turns = childrenOf(spans, agent).filter((s) => s.kind === 'turn');
-      assert.deepEqual(turns.map((t) => t.name), ['turn 1', 'turn 2']);
-      for (const t of turns) {
+    // Each agent's turns and model calls are its own, under its task span.
+    for (const [agent, turns] of [[root, 3], [lead, 3], [worker, 2]] as const) {
+      const own = childrenOf(spans, agent).filter((s) => s.kind === 'turn');
+      assert.deepEqual(own.map((t) => t.name), Array.from({ length: turns }, (_, i) => `turn ${i + 1}`));
+      for (const t of own) {
         const llm = childrenOf(spans, t).find((s) => s.kind === 'llm');
         assert.ok(llm, `${agent.agent} ${t.name} has its model call`);
         assert.deepEqual([llm.agent, llm.name, llm.model, llm.providerId], [agent.agent, 'loop', 'claude-opus-5-5', 'fake']);
         assert.deepEqual(llm.tokens, { input: 200, output: 80, cacheRead: 1_000, cacheWrite: 0 });
         assert.ok(llm.costUsd !== null && llm.costUsd > 0, 'priced from the Anthropic table');
       }
-      const open = childrenOf(spans, agent).find((s) => s.kind === 'engine' && s.name === 'open');
-      assert.deepEqual([open?.attrs.provider, open?.attrs.proxies, open?.attrs.sessionId], ['fake', false, 'session-1']);
-      assert.ok(childrenOf(spans, agent).some((s) => s.kind === 'engine' && s.name === 'close'));
     }
+    // Only the worker has browser tools, so only the worker opens a browser.
+    const opens = spans.filter((s) => s.kind === 'engine' && s.name === 'open');
+    assert.deepEqual(opens.map((s) => [s.parentSpanId, s.attrs.provider, s.attrs.proxies, s.attrs.sessionId]), [[worker.spanId, 'fake', false, 'session-1']]);
+    assert.ok(childrenOf(spans, worker).some((s) => s.kind === 'engine' && s.name === 'close'));
 
     const summary = summarize({ traceId: 'run-1', spans, task: null, now: Date.now() });
-    assert.deepEqual([summary.agents, summary.turns, summary.llmCalls, summary.toolCalls, summary.status, summary.goal], [3, 4, 4, 2, 'done', 'IMAX run']);
+    assert.deepEqual([summary.agents, summary.turns, summary.llmCalls, summary.toolCalls, summary.status, summary.goal], [3, 8, 8, 5, 'done', 'imax-run']);
     assert.equal(Object.values(summary.layerMs).reduce((a, b) => a + b, 0), summary.workMs);
-    assert.equal(summary.tokens.cacheRead, 4_000);
+    assert.equal(summary.tokens.cacheRead, 8_000);
 
     // The report prints the tree with each agent's role, and a line per agent indented by its level.
     const report = await buildReport(monitor.store, 'last');
-    assert.match(report, /^Trace run-1 {2}"IMAX run"/);
-    assert.match(report, /^ +\S+ {6}task Dune 7pm +\S+ {2}\[worker\] {2}done$/m);
-    assert.match(report, /^ {6}worker +Dune 7pm .* 2 turns {2}2 model calls {2}1 actions {2}in 400 cached 2\.0k out 160 {2}\$/m);
-  });
-
-  test('a tool span carries what the action changed, its target, and ok or the error class; refusals and unknown tools are spans too', async () => {
-    const monitor = await monitorOn();
-    const router = monitor.router(
-      scriptedRouter({
-        'look around': [
-          () => call('click', { ref: 'e1' }),
-          () => call('click', { ref: 'e9' }),
-          () => call('run_js', { code: 'a()\nb()\nc()\nd()\ne()\nf()' }),
-          () => call('fly', {}),
-          () => call('done', { answer: 'ok' }),
-        ],
-      }),
-    );
-    const t = task('look', 'look around');
-    const events: EventBody[] = [];
-    await runTask(traceTaskDeps({ task: t, complete: (req) => router.complete(t.model, req), browser: monitor.browser(fakeBrowser()), emit: (e) => void events.push(e), inbox: answers(), signal: new AbortController().signal, maxSteps: 10, contextTokens: 100_000 }, monitor.telemetry));
-    await monitor.flush();
-    const spans = await monitor.store.listSpans('look');
-    // Order by turn: refusals start within the same millisecond, so start times can tie.
-    const turnOf = (s: (typeof spans)[number]) => Number(spans.find((p) => p.spanId === s.parentSpanId)?.name.replace('turn ', ''));
-    const tools = spans.filter((s) => s.kind === 'tool').sort((a, b) => turnOf(a) - turnOf(b));
-    assert.ok(tools.every((s) => Number.isInteger(turnOf(s))));
-    assert.deepEqual(
-      tools.map((s) => [s.name, s.status, s.attrs.effect ?? null, s.attrs.ok ?? null, s.attrs.errorClass ?? null]),
-      [
-        ['click', 'ok', 'navigated', true, null],
-        ['click', 'error', 'none', false, 'stale_ref'],
-        ['run_js', 'blocked', null, null, null],
-        ['fly', 'error', null, null, null],
-      ],
-    );
-    const [clicked, failed, refused] = tools;
-    assert.equal(clicked?.attrs.label, 'link "About"');
-    assert.equal(clicked?.site, 'shop.test');
-    assert.equal(failed?.error, 'stale_ref: e9 is gone');
-    assert.match(refused?.error ?? '', /limited to 5 lines/);
-    // The effect on the span is the step record's effect, as the event log has it.
-    const records = events.filter((e): e is Extract<EventBody, { type: 'step.action' }> => e.type === 'step.action').map((e) => e.record.effect);
-    assert.deepEqual(records, ['navigated', 'none']);
-    // The browser's own work sits under the tool span.
-    assert.ok(childrenOf(spans, clicked!).every((s) => s.kind === 'engine'));
+    assert.match(report, /^Trace run-1 {2}"imax-run"/);
+    assert.match(report, /^ +\S+ {6}task dune-7pm +\S+ {2}\[worker\] {2}done$/m);
+    assert.match(report, /^ {6}worker +\/imax-run\/dune-lead\/dune-7pm .* 2 turns {2}2 model calls {2}1 actions {2}in 400 cached 2\.0k out 160 {2}\$/m);
   });
 
   test('a supervisor warning is an anomaly span, and the wait on the person it asks is a wait span after it', async () => {
     const monitor = await monitorOn();
-    const router = monitor.router(scriptedRouter({ 'open the wall': [() => call('navigate', { url: 'https://shop.test/wall' }), () => call('done', { answer: 'blocked' })] }));
-    const t = task('wall', 'open the wall');
-    const events: EventBody[] = [];
-    await runTask(traceTaskDeps({ task: t, complete: (req) => router.complete(t.model, req), browser: monitor.browser(fakeBrowser()), emit: (e) => void events.push(e), inbox: answers('solved it'), signal: new AbortController().signal, maxSteps: 10, contextTokens: 100_000 }, monitor.telemetry));
+    const router = monitor.router(scriptedRouter({ 'open the wall': [() => call('navigate', { url: 'https://shop.test/wall' }), () => say('blocked')] }));
+    const agent = new BrowsyAgent(spec({ model: chatOn(router, choice), tools: [navigateTool()] }), { telemetry: monitor.telemetry });
+    const session = agent.start('open the wall', { browser: monitor.browser(fakeBrowser()), slug: 'wall' });
+    assert.equal((await session.result()).kind, 'needs_you');
+    session.send('solved it');
+    assert.deepEqual(await session.result(), { kind: 'done', answer: 'blocked' });
     await monitor.flush();
-    const spans = await monitor.store.listSpans('wall');
+
+    const spans = await monitor.store.listSpans(session.id);
     const anomaly = byName(spans, 'anomaly', 'blocked');
-    const wait = byName(spans, 'wait', 'ask_user');
+    const wait = byName(spans, 'wait', 'question');
     const turn1 = byName(spans, 'turn', 'turn 1');
     assert.deepEqual([anomaly.parentSpanId, anomaly.layer, anomaly.attrs.severity, anomaly.attrs.remedy, anomaly.site], [turn1.spanId, 'runner', 'high', 'ask_user', 'shop.test']);
     assert.deepEqual(anomaly.attrs.evidence, { kind: 'captcha', title: 'Just a moment...', url: 'https://shop.test/wall' });
-    assert.deepEqual([wait.parentSpanId, wait.layer, wait.attrs.answerChars], [turn1.spanId, 'owner', 'solved it'.length]);
+    assert.deepEqual([wait.parentSpanId, wait.layer], [turn1.spanId, 'owner']);
     assert.ok(wait.startedAt >= anomaly.startedAt);
-    // The event log still has the anomaly as an event, as before.
-    assert.equal(events.filter((e) => e.type === 'anomaly').length, 1);
-    assert.equal(summarize({ traceId: 'wall', spans, task: null, now: Date.now() }).anomalies, 1);
+    assert.equal(summarize({ traceId: session.id, spans, task: null, now: Date.now() }).anomalies, 1);
   });
 });
 
@@ -288,11 +226,14 @@ function fakeChannel() {
   return { channel, sent };
 }
 
+/** The smallest crew: one agent that takes the request and browses itself. */
+const soloAgent = (monitor: Monitor, router: ReturnType<typeof scriptedRouter>): BrowsyAgent =>
+  new BrowsyAgent(spec({ name: 'orchestrator', level: 'orchestrator', model: chatOn(router, choice), tools: [clickTool()] }), { telemetry: monitor.telemetry });
+
 async function service(monitor: Monitor) {
-  const choice = { endpoint: 'fake', model: 'claude-opus-5-5' };
   const store = monitor.events(openStore({ defaults: { lead: choice, judge: choice } }));
-  const router = monitor.router(scriptedRouter({ 'Find the about page': [() => call('click', { ref: 'e1' }), () => call('done', { answer: 'It says we sell things.' })] }));
-  const runner = createRunner({ store, router, browser: monitor.browser(fakeBrowser()), runTask, maxSteps: 10, telemetry: monitor.telemetry });
+  const router = monitor.router(scriptedRouter({ 'Find the about page': [() => call('click', { ref: 'e1' }), () => say('It says we sell things.')] }));
+  const runner = createRunner({ store, browser: monitor.browser(fakeBrowser()), agent: () => soloAgent(monitor, router), telemetry: monitor.telemetry });
   const { channel, sent } = fakeChannel();
   const traced = monitor.channel(channel);
   const judge = { whichTask: async () => ({ confidence: 0 }), nameTask: async () => 'About page', splitTasks: async (text: string) => [text] };
@@ -319,7 +260,7 @@ describe('the service path', () => {
     assert.ok(!JSON.stringify(inbound.attrs).includes('about page'), 'never the text');
     const root = spans.find((s) => s.kind === 'task' && s.parentSpanId === null);
     assert.ok(root);
-    assert.deepEqual([root.agent, root.attrs.role, root.attrs.codeVersion], ['About page', 'orchestrator', 'test']);
+    assert.deepEqual([root.agent, root.attrs.role, root.attrs.codeVersion], ['/about-page', 'orchestrator', 'test']);
     const sends = spans.filter((s) => s.kind === 'channel.out' && s.name === 'send').sort((a, b) => a.startedAt - b.startedAt);
     // The acknowledgement goes out while the message is handled; the answer goes out after the task ended.
     assert.equal(sends.length, 2);
@@ -345,10 +286,9 @@ describe('the service path', () => {
 
   test('a task started from the queue, when the one before it ends, is its own trace, not part of the one before', async () => {
     const monitor = await monitorOn();
-    const choice = { endpoint: 'fake', model: 'claude-opus-5-5' };
     const store = monitor.events(openStore({ defaults: { lead: choice, judge: choice } }));
-    const router = monitor.router(scriptedRouter({ 'first job': [() => call('done', { answer: '1' })], 'second job': [() => call('done', { answer: '2' })] }));
-    const runner = createRunner({ store, router, browser: monitor.browser(fakeBrowser()), runTask, maxSteps: 5, maxConcurrent: 1, telemetry: monitor.telemetry });
+    const router = monitor.router(scriptedRouter({ 'first job': [() => say('1')], 'second job': [() => say('2')] }));
+    const runner = createRunner({ store, browser: monitor.browser(fakeBrowser()), agent: () => soloAgent(monitor, router), maxConcurrent: 1, telemetry: monitor.telemetry });
     for (const [id, request] of [['q1', 'first job'], ['q2', 'second job']] as const) {
       store.append({ type: 'task.created', taskId: id as TaskId, title: id, request, channel: { kind: 'telegram', chatId: 1 }, model: choice });
       runner.start(id as TaskId);
@@ -357,7 +297,7 @@ describe('the service path', () => {
     await monitor.flush();
     for (const id of ['q1', 'q2']) {
       const roots = (await monitor.store.listSpans(id)).filter((s) => s.parentSpanId === null);
-      assert.deepEqual(roots.map((s) => [s.kind, s.agent]), [['task', id]]);
+      assert.deepEqual(roots.map((s) => [s.kind, s.agent]), [['task', `/${id}`]]);
     }
   });
 
@@ -369,7 +309,7 @@ describe('the service path', () => {
       await new Promise((r) => setTimeout(r, 20));
       s.gateway.dispose();
       // Times differ from run to run; everything else must not.
-      const events = s.store.events().map(({ ts: _ts, ...rest }) => (rest.type === 'step.model' ? { ...rest, ms: 0 } : rest));
+      const events = s.store.events().map(({ ts: _ts, ...rest }) => rest);
       return { events, sent: s.sent.map((m) => m.text) };
     };
     const off = await createMonitor({ env: { MONITOR: 'off' }, dataDir: 'unused' });
@@ -380,6 +320,6 @@ describe('the service path', () => {
     const withOff = await run(off);
     const withOn = await run(on);
     assert.deepEqual(withOn, withOff);
-    assert.ok(withOff.events.some((e) => e.type === 'task.done'));
+    assert.deepEqual(withOff.events.flatMap((e) => (e.type === 'step.tool' || e.type === 'task.done' ? [e.type] : [])), ['step.tool', 'task.done']);
   });
 });

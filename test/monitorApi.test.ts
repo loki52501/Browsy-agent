@@ -1,11 +1,11 @@
 // The CATScan read API over real HTTP, mounted on the panel at /monitor/api, on traces recorded by the
-// real loop, runner and gateway with a scripted model and a fake browser.
+// real agent, runner and gateway with a scripted model and a fake browser.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { runTask } from '../src/agent/loop.ts';
+import { BrowsyAgent } from '../src/agent/agent.ts';
 import type { Action, BrowserProvider, Channel, ModelReply, TaskId } from '../src/contracts.ts';
 import { createGateway } from '../src/gateway.ts';
 import { createRouter } from '../src/models/router.ts';
@@ -27,13 +27,16 @@ import { createMemoryTelemetry } from '../src/monitor/store/memory.ts';
 import { startPanel } from '../src/panel/server.ts';
 import { createRunner } from '../src/runner.ts';
 import { openStore } from '../src/store.ts';
+import { chatOn, navigateTool, spec } from './agentKit.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'browsy-monitor-api-'));
 let monitor: Monitor;
 let panel: { url: string; close(): Promise<void> };
 let base = '';
 
-const reply = (name: string, args: Record<string, unknown>): ModelReply => ({ text: '', calls: [{ id: `${name}-${JSON.stringify(args).length}`, name, args }], usage: { input: 3_000, output: 100, cached: 2_000 }, stop: 'tool' });
+const usage = { input: 3_000, output: 100, cached: 2_000 };
+const reply = (name: string, args: Record<string, unknown>): ModelReply => ({ text: '', calls: [{ id: `${name}-${JSON.stringify(args).length}`, name, args }], usage, stop: 'tool' });
+const answer = (text: string): ModelReply => ({ text, calls: [], usage, stop: 'end' });
 
 function browser(): BrowserProvider {
   return {
@@ -78,12 +81,15 @@ before(async () => {
           const key = first && first.role === 'user' ? first.text : '';
           const n = (turns.get(key) ?? 0) + 1;
           turns.set(key, n);
-          return n === 1 ? reply('navigate', { url: key.includes('cats') ? 'https://cats.test/' : 'https://dogs.test/' }) : reply('done', { answer: 'found it' });
+          return n === 1 ? reply('navigate', { url: key.includes('cats') ? 'https://cats.test/' : 'https://dogs.test/' }) : answer('found it');
         },
       },
     ]),
   );
-  const runner = createRunner({ store, router, browser: monitor.browser(browser()), runTask, maxSteps: 5, telemetry: monitor.telemetry });
+  // One agent per request that browses itself: the smallest crew, on a model that calls through the monitored router.
+  const agent = () =>
+    new BrowsyAgent(spec({ name: 'orchestrator', level: 'orchestrator', instructions: 'You are Browsy.', model: chatOn(router, choice), tools: [navigateTool()] }), { telemetry: monitor.telemetry });
+  const runner = createRunner({ store, browser: monitor.browser(browser()), agent, telemetry: monitor.telemetry });
   const channel: Channel = { run: async () => {}, send: async () => ({ messageId: 1 }), openThread: async () => undefined };
   let next = 0;
   const gateway = createGateway({ store, channel: monitor.channel(channel), control: runner, router, newId: () => `t${++next}` as TaskId });
@@ -131,7 +137,7 @@ describe('the read API', () => {
 
   test('traces/:id and spans/:id: one request as a tree, a model call with its prompt and shared system prompt', async () => {
     const t = await get<TraceDetailResponse>('/traces/t1');
-    assert.equal(t.summary.goal, 'find cats');
+    assert.equal(t.summary.goal, 'find-cats');
     assert.equal(t.live, false);
     const kinds = new Set(t.spans.map((s) => s.kind));
     for (const kind of ['channel.in', 'task', 'turn', 'llm', 'tool', 'engine', 'channel.out'] as const) assert.ok(kinds.has(kind), `has ${kind}`);

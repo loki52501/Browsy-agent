@@ -168,6 +168,8 @@ export type EventBody =
       calls: ToolCall[];
     }
   | { type: 'step.action'; taskId: TaskId; step: number; action: Action; result: ActResult; record: StepRecord }
+  /** One tool call of any agent of the task, and how it went. `agent` is the session's path, such as /dune/seats-3pm. */
+  | { type: 'step.tool'; taskId: TaskId; step: number; agent: string; tool: string; args: Record<string, unknown>; ok: boolean; output: string }
   | { type: 'anomaly'; taskId: TaskId; step: number; anomaly: Anomaly; remedy: Remedy }
   | { type: 'channel.sent'; taskId: TaskId; channel: ChannelRef; messageId: number }
   | { type: 'clarify.asked'; chatId: number; text: string; candidates: TaskId[] }

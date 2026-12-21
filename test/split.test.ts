@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { Channel, Judge, ModelChoice, ModelReply, ModelRequest, RunTaskDeps, TaskId } from '../src/contracts.ts';
+import { BrowsyAgent } from '../src/agent/agent.ts';
+import type { Channel, Judge, ModelChoice, ModelReply, ModelRequest, TaskId } from '../src/contracts.ts';
 import { createGateway } from '../src/gateway.ts';
 import { modelJudge } from '../src/models/router.ts';
 import { createRunner } from '../src/runner.ts';
 import { openStore } from '../src/store.ts';
+import { say, scripted as scriptedModel, spec } from './agentKit.ts';
 
 const choice: ModelChoice = { endpoint: 'fake', model: 'm1' };
 const endpoints = () => [{ name: 'fake', kind: 'openai' as const, contextTokens: 50_000 }];
@@ -13,12 +15,20 @@ test('one message with three tasks becomes three tasks; two agents start at once
   const store = openStore({ defaults: { lead: choice, judge: choice } });
   const started: string[] = [];
   const gates: (() => void)[] = [];
-  const runTask = async (deps: RunTaskDeps) => {
-    started.push(deps.task.request);
-    await new Promise<void>((resolve) => gates.push(resolve));
-    return { kind: 'done' as const, answer: 'done: ' + deps.task.request };
-  };
-  const runner = createRunner({ store, router: { complete: () => Promise.reject(new Error('unused')), endpoints }, browser: { name: 'none', open: () => Promise.reject(new Error('unused')) }, runTask, maxSteps: 5, maxConcurrent: 2 });
+  // Each task's agent starts its one model call and holds it until the test lets it answer.
+  const agent = (task: { request: string }) =>
+    new BrowsyAgent(
+      spec({
+        model: scriptedModel([
+          async () => {
+            started.push(task.request);
+            await new Promise<void>((resolve) => gates.push(resolve));
+            return say('done: ' + task.request);
+          },
+        ]),
+      }),
+    );
+  const runner = createRunner({ store, browser: { name: 'none', open: () => Promise.reject(new Error('unused')) }, agent, maxConcurrent: 2 });
   const sent: string[] = [];
   let messageId = 100;
   const channel: Channel = {
@@ -47,6 +57,7 @@ test('one message with three tasks becomes three tasks; two agents start at once
 
   await gateway.handle({ channel: { kind: 'telegram', chatId: 7 }, messageId: 1, text: 'book a table at Lucas, find the cheapest flight to Goa and check the laptop price' });
 
+  await new Promise((resolve) => setTimeout(resolve, 10));
   const statuses = () => [...store.state().tasks.values()].map((task) => task.status);
   assert.equal(store.state().tasks.size, 3);
   assert.deepEqual(started, ['book a table at Lucas', 'find the cheapest flight to Goa']);

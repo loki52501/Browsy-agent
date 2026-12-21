@@ -83,6 +83,7 @@ export function reduce(state: State, event: Event): State {
           });
     }
     case 'step.action':
+    case 'step.tool':
       return edit(state, event, (task) => {
         task.steps += 1;
       });

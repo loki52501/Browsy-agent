@@ -1,7 +1,7 @@
 // What CATScan costs a task: the same scripted task run with monitoring on and with MONITOR=off, ported
 // from the CATS app's monitor-overhead.ts. The model, browser and stores are fakes that answer at once
 // (scripted model, in-memory browser, in-memory event log and telemetry store), so a run is only Browsy's
-// own work: the runner, the agent loop, the supervisor, the event log and, when on, the spans.
+// own work: the runner, the agent session, the supervisor, the event log and, when on, the spans.
 //
 //   node scripts/monitor-overhead.ts                             6 processes per side, 20 runs each
 //   node scripts/monitor-overhead.ts --rounds 10 --runs 40 --warmup 10
@@ -16,9 +16,11 @@ import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { runTask } from '../src/agent/loop.ts';
-import type { Action, BrowserProvider, ModelEndpoint, ModelReply, ModelRequest, TaskId } from '../src/contracts.ts';
-import { createRouter } from '../src/models/router.ts';
+import { BrowsyAgent } from '../src/agent/agent.ts';
+import type { Action, BrowserProvider, ModelEndpoint, ModelReply, ModelRequest, TaskId, Tool } from '../src/contracts.ts';
+import { LEVELS } from '../src/contracts.ts';
+import { ChatModel } from '../src/models/chatModel.ts';
+import { createRouter, endpointOf } from '../src/models/router.ts';
 import { createMonitor, type Monitor } from '../src/monitor/index.ts';
 import { createMemoryTelemetry } from '../src/monitor/store/memory.ts';
 import { createRunner } from '../src/runner.ts';
@@ -54,15 +56,32 @@ function browser(): BrowserProvider {
 }
 
 /** Navigate, two clicks, a search, a scroll, a second page, then the answer: 7 model calls, 6 actions. */
-const SCRIPT: Array<[string, Record<string, unknown>]> = [
+const SCRIPT: Array<[Action['tool'], Record<string, unknown>]> = [
   ['navigate', { url: 'https://shows.test/' }],
   ['click', { ref: 'e6' }],
   ['click', { ref: 'e10' }],
   ['type', { ref: 'e2', text: 'imax', submit: true }],
   ['scroll', { direction: 'down' }],
   ['navigate', { url: 'https://shows.test/seats' }],
-  ['done', { answer: '4:05 PM is $12.' }],
 ];
+const ANSWER = '4:05 PM is $12.';
+
+/** One browser tool per action of the script: it does the action on the fake browser and answers in a line. */
+const TOOLS: Tool[] = [...new Set(SCRIPT.map(([name]) => name))].map((name) => ({
+  name,
+  description: name,
+  inputs: { type: 'object', properties: {} },
+  family: 'browser',
+  levels: LEVELS,
+  scope: { kind: 'everywhere' },
+  needsYes: false,
+  answersLater: false,
+  check: () => ({ ok: true }),
+  async run(args, ctx) {
+    const result = await ctx.browser?.act({ tool: name, ...args } as Action);
+    return result?.ok ? { kind: 'ok', output: `${name}: ok.` } : { kind: 'error', errorClass: 'failed', message: `${name} failed` };
+  },
+}));
 
 function endpoint(): ModelEndpoint {
   let turn = 0;
@@ -71,9 +90,10 @@ function endpoint(): ModelEndpoint {
     kind: 'anthropic',
     contextTokens: 200_000,
     async complete(_model: string, _req: ModelRequest): Promise<ModelReply> {
-      const [name, args] = SCRIPT[turn] ?? ['done', { answer: 'out of script' }];
+      const step = SCRIPT[turn];
       turn += 1;
-      return { text: '', calls: [{ id: `call_${turn}`, name, args }], usage: { input: 2_400 + 1_500 * turn, output: 180, cached: 1_500 * turn }, stop: 'tool' };
+      const usage = { input: 2_400 + 1_500 * turn, output: 180, cached: 1_500 * turn };
+      return step ? { text: '', calls: [{ id: `call_${turn}`, name: step[0], args: step[1] }], usage, stop: 'tool' } : { text: ANSWER, calls: [], usage, stop: 'end' };
     },
   };
 }
@@ -92,7 +112,12 @@ let seq = 0;
 async function runOnce(mode: Mode, monitor: Monitor): Promise<Sample> {
   const log = monitor.events(openStore({ defaults: { lead: CHOICE, judge: CHOICE } }));
   const router = monitor.router(createRouter([endpoint()]));
-  const runner = createRunner({ store: log, router, browser: monitor.browser(browser()), runTask, maxSteps: 20, telemetry: monitor.telemetry });
+  const agent = (): BrowsyAgent =>
+    new BrowsyAgent(
+      { name: 'orchestrator', level: 'orchestrator', instructions: 'You are Browsy.', model: new ChatModel({ endpoint: endpointOf(router, CHOICE.endpoint), model: CHOICE.model }), tools: TOOLS, team: { on: false } },
+      { telemetry: monitor.telemetry },
+    );
+  const runner = createRunner({ store: log, browser: monitor.browser(browser()), agent, telemetry: monitor.telemetry });
   const taskId = `t${++seq}` as TaskId;
   log.append({ type: 'task.created', taskId, title: 'Showtime price', request: 'What does the 4:05 PM show cost?', channel: { kind: 'telegram', chatId: 1 }, model: CHOICE });
   (globalThis as { gc?: () => void }).gc?.();
@@ -105,8 +130,8 @@ async function runOnce(mode: Mode, monitor: Monitor): Promise<Sample> {
   const t2 = performance.now();
 
   const task = log.state().tasks.get(taskId);
-  const actions = log.events({ taskId }).filter((e) => e.type === 'step.action').length;
-  if (task?.status !== 'done' || actions !== SCRIPT.length - 1) throw new Error(`MONITOR=${mode} run did not do the task: status ${task?.status}, ${actions} actions`);
+  const actions = log.events({ taskId }).filter((e) => e.type === 'step.tool').length;
+  if (task?.status !== 'done' || actions !== SCRIPT.length) throw new Error(`MONITOR=${mode} run did not do the task: status ${task?.status}, ${actions} actions`);
   const traced = (await monitor.store?.listSpans(taskId)) ?? [];
   if ((mode === 'on') !== traced.length > 0) throw new Error(`MONITOR=${mode} wrote ${traced.length} spans`);
   return { mode, taskMs: t1 - t0, flushMs: t2 - t1, spans: traced.length, modelCalls: traced.filter((s) => s.kind === 'llm').length };
@@ -193,7 +218,7 @@ async function main(): Promise<void> {
 
   console.log(`CATScan overhead: ${on.length} runs per side, ${rounds} processes per side alternated, ${runs} timed runs each after ${warmup} warm-up runs.`);
   console.log(`${os.cpus().length} cores, load ${os.loadavg()[0]?.toFixed(2) ?? '-'}, node ${process.version}, gc between runs: ${process.execArgv.includes('--expose-gc') ? 'yes' : 'no'}.`);
-  console.log(`The task: ${SCRIPT.length - 1} browser actions on a 6,000-character page and a scripted answer: ${calls} model calls, ${spans} spans when on.\n`);
+  console.log(`The task: ${SCRIPT.length} browser actions on a 6,000-character page and a scripted answer: ${calls} model calls, ${spans} spans when on.\n`);
   console.log(row('task, MONITOR=off', offMs));
   console.log(row('task, monitoring on', onMs));
   console.log(row('recorder flush', on.map((s) => s.flushMs)));

@@ -306,6 +306,11 @@ function describe(event) {
       if (!result.ok) extra.push(el('div', 'bad', result.message));
       return ['action', head, ...extra];
     }
+    case 'step.tool': {
+      const args = JSON.stringify(event.args);
+      const head = '#' + event.step + ' ' + event.agent + ' ' + event.tool + ' ' + (args.length > 200 ? args.slice(0, 199) + '…' : args) + ' → ' + (event.ok ? 'ok' : 'failed');
+      return ['action', head, ...(event.output ? [block(event.output)] : [])];
+    }
     case 'anomaly': {
       const head = '#' + event.step + ' ' + event.anomaly.type + ' (' + event.anomaly.severity + ') → ' + event.remedy.kind;
       return ['anomaly', head, el('div', '', event.remedy.message), block(JSON.stringify(event.anomaly.evidence, null, 1))];

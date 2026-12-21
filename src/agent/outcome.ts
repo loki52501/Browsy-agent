@@ -23,6 +23,12 @@ function renderPage(page: Observation): string {
   return [`Address: ${page.url}`, `Title: ${page.title}`, `Text:\n${page.text.slice(0, PAGE_TEXT_CAP)}`, ...(elements.length > 0 ? [`Elements:\n${elements.join('\n')}`] : [])].join('\n');
 }
 
+/** The rubric for a request that brings none of its own. It asks for an honest answer, not a perfect one. */
+export const DEFAULT_RUBRIC = [
+  'Pass an answer that does what the request asked, or that says plainly which part could not be done and why.',
+  'Ask for a revision only when the answer leaves out part of the request without saying so, contradicts itself, or is not an answer: a plan, a promise to do it later, or an empty reply.',
+].join('\n');
+
 /** The verdict in the checker's reply. Throws when there is none, so a broken checker never passes for a verdict. */
 function verdictIn(text: string): Verdict {
   const [from, to] = [text.indexOf('{'), text.lastIndexOf('}')];

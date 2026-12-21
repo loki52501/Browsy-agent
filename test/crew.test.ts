@@ -1,0 +1,51 @@
+// The crew a request runs on: an orchestrator with the team tool and no browser, a subordinate the same,
+// and workers with the browser tools. Built from the real tool registry, driven by a scripted model.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createCrew } from '../src/agent/crew.ts';
+import type { FinishedTurn } from '../src/contracts.ts';
+import { coreRegistry } from '../src/tools/index.ts';
+import { call, fakeBrowser, outputs, say, scriptedBy } from './agentKit.ts';
+
+const team = (action: string, args: Record<string, unknown> = {}) => call('team', { action, ...args });
+
+test('the orchestrator and a subordinate get the team and no browser; a worker gets the browser and no team; the checker reads the orchestrator\'s answer', async () => {
+  const model = scriptedBy({
+    'Find kettles': [() => team('start', { agent: 'subordinate', name: 'shop', task: 'search the shop' }), () => team('wait'), (req) => say(outputs(req).at(-1) ?? '')],
+    'search the shop': [() => team('start', { agent: 'worker', name: 'kettles', task: 'look for kettles' }), () => team('wait'), () => say('two kettles')],
+    'look for kettles': [() => say('two kettles on the shelf')],
+  });
+  const checked: FinishedTurn[] = [];
+  const browser = fakeBrowser();
+  const crew = createCrew({
+    tools: coreRegistry({ filesDir: '/nonexistent' }),
+    model,
+    outcome: { rubric: 'any', maxTries: 2, evaluate: async (turn) => (checked.push(turn), { verdict: 'pass', feedback: '' }) },
+    notes: 'The person is called Loki.',
+  });
+
+  const session = crew.start('Find kettles', { browser: browser.provider });
+  assert.deepEqual(await session.result(), { kind: 'done', answer: '/root/shop [done] two kettles' });
+
+  const offered = (task: string) => model.requests[task]?.[0]?.tools.map((tool) => tool.name) ?? [];
+  assert.deepEqual(offered('Find kettles'), ['ask_user', 'hand_over', 'read_file', 'team']);
+  assert.deepEqual(offered('search the shop'), ['ask_user', 'hand_over', 'read_file', 'team']);
+  const workerTools = offered('look for kettles');
+  assert.ok(['navigate', 'click', 'type', 'read_page', 'actions', 'run_js', 'ask_user', 'read_file'].every((name) => workerTools.includes(name)), workerTools.join(' '));
+  assert.ok(!workerTools.includes('team'));
+  assert.equal(browser.state.opened, 1, 'only the worker opens a browser');
+
+  assert.deepEqual(checked.map((turn) => [turn.request, turn.answer]), [['Find kettles', '/root/shop [done] two kettles']]);
+  for (const task of Object.keys(model.requests)) assert.match(model.requests[task]?.[0]?.instructions ?? '', /The person is called Loki\.$/);
+  assert.match(model.requests['Find kettles']?.[0]?.instructions ?? '', /^You are Browsy, the orchestrator/);
+});
+
+test('the orchestrator can put a worker straight on a small request, with no subordinate between', async () => {
+  const model = scriptedBy({
+    'What is on the page?': [() => team('start', { agent: 'worker', name: 'reader', task: 'read the page' }), () => team('wait'), () => say('It says Welcome.')],
+    'read the page': [() => say('Welcome')],
+  });
+  const session = createCrew({ tools: coreRegistry({ filesDir: '/nonexistent' }), model }).start('What is on the page?', { browser: fakeBrowser().provider });
+  assert.deepEqual(await session.result(), { kind: 'done', answer: 'It says Welcome.' });
+  assert.deepEqual(session.children().map((child) => [child.path, child.level]), [['/root/reader', 'worker']]);
+});

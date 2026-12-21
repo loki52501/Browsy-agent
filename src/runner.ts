@@ -1,121 +1,144 @@
-import type {
-  BrowserProvider,
-  EventStore,
-  Inbox,
-  ModelRouter,
-  RunTaskDeps,
-  TaskControl,
-  TaskId,
-  TaskOutcome,
-} from './contracts.ts';
+// Runs each task as one agent session and keeps the event log in step with it: started, each tool
+// step, each question for the person, and how it ended. The agent is an orchestrator that grows its
+// own team, so one task is one session tree, and this file only ever talks to its root.
+import type { BrowsyAgent } from './agent/agent.ts';
+import type { BrowsySession } from './agent/session.ts';
+import type { TeamHost } from './agent/team.ts';
+import type { BrowserProvider, EventStore, Item, PendingAction, Session, SessionEvent, SessionId, SessionResult, Task, TaskControl, TaskId, ToolResult } from './contracts.ts';
 import { TERMINAL } from './contracts.ts';
-import { traceTaskDeps } from './monitor/taps/task.ts';
 import { NOOP_TELEMETRY, type Telemetry } from './monitor/Telemetry.ts';
-
-export type PushInbox = Inbox & { push(text: string): void };
-
-export function createInbox(): PushInbox {
-  const queue: string[] = [];
-  let waiter: ((text: string) => void) | undefined;
-  return {
-    push(text) {
-      if (waiter) {
-        const resolve = waiter;
-        waiter = undefined;
-        resolve(text);
-      } else {
-        queue.push(text);
-      }
-    },
-    drain() {
-      return queue.splice(0);
-    },
-    next(signal) {
-      const queued = queue.shift();
-      if (queued !== undefined) return Promise.resolve(queued);
-      return new Promise<string>((resolve, reject) => {
-        if (signal.aborted) return reject(signal.reason);
-        const onAbort = () => {
-          waiter = undefined;
-          reject(signal.reason);
-        };
-        signal.addEventListener('abort', onAbort, { once: true });
-        waiter = (text) => {
-          signal.removeEventListener('abort', onAbort);
-          resolve(text);
-        };
-      });
-    },
-  };
-}
 
 export type Runner = TaskControl & {
   /** Fail tasks a previous process left unfinished. Call once, after the store has replayed. */
   recover(): void;
   /** Resolves when nothing is running or queued. */
   idle(): Promise<void>;
+  /** A session of a running task, anywhere in its tree. */
+  session(id: SessionId): Session | undefined;
 };
+
+type Running = {
+  abort: AbortController;
+  session?: BrowsySession;
+  /** The waiting action the person was last asked about. One question is shown at a time. */
+  asked?: PendingAction;
+  done: Promise<void>;
+};
+type Ended = Exclude<SessionResult, { kind: 'needs_you' }>;
+
+/** A reply that lets a stopped action through. Any other reply to it is a no, with the words as the reason. */
+const YES = /^(yes|y|yep|yeah|ok|okay|sure|go ahead|do it|approved?)\b/i;
+/** How much of a tool's answer one step of the event log keeps. The whole answer is in the trace. */
+const OUTPUT_CHARS = 2000;
+
+const textOf = (result: ToolResult): string =>
+  (result.kind === 'ok' ? result.output : result.kind === 'error' ? `${result.errorClass}: ${result.message}` : result.kind === 'later' ? `started ${result.handle}` : result.question).slice(0, OUTPUT_CHARS);
+
+function findSession(root: Session, id: SessionId): Session | undefined {
+  if (root.id === id) return root;
+  for (const child of 'children' in root ? (root as Session & TeamHost).children() : []) {
+    const found = findSession(child, id);
+    if (found) return found;
+  }
+  return undefined;
+}
 
 export function createRunner(deps: {
   store: EventStore;
-  router: Pick<ModelRouter, 'complete' | 'endpoints'>;
   browser: BrowserProvider;
-  runTask: (deps: RunTaskDeps) => Promise<TaskOutcome>;
-  maxSteps: number;
+  /** The agent that takes a request. Its session is the task; the agents it starts are its own business. */
+  agent: (task: Task) => BrowsyAgent;
   maxConcurrent?: number;
   telemetry?: Telemetry;
+  /** Told every item of every session of a task, as it happens. */
+  onItem?: (task: Task, session: SessionId, item: Item) => void;
 }): Runner {
   const { store } = deps;
   const telemetry = deps.telemetry ?? NOOP_TELEMETRY;
   const maxConcurrent = deps.maxConcurrent ?? 3;
-  const live = new Map<TaskId, { abort: AbortController; inbox: PushInbox; done: Promise<void> }>();
+  const live = new Map<TaskId, Running>();
   const waiting: TaskId[] = [];
-  const mail = new Map<TaskId, PushInbox>();
+  /** Messages for a task whose session has not started yet. */
+  const mail = new Map<TaskId, string[]>();
 
-  const inboxFor = (taskId: TaskId): PushInbox => {
-    let inbox = mail.get(taskId);
-    if (!inbox) mail.set(taskId, (inbox = createInbox()));
-    return inbox;
+  /** The task's browsers, with each one that opens written to the event log. */
+  const browserFor = (taskId: TaskId): BrowserProvider => ({
+    name: deps.browser.name,
+    async open(signal, opts) {
+      const opened = await deps.browser.open(signal, opts);
+      store.append({ type: 'browser.opened', taskId, provider: deps.browser.name, ...(opened.liveViewUrl ? { liveViewUrl: opened.liveViewUrl } : {}) });
+      return opened;
+    },
+  });
+
+  /** Shows the person the next waiting action, unless the one they were shown is still waiting. */
+  const ask = (taskId: TaskId, running: Running): void => {
+    const pending = running.session?.waiting() ?? [];
+    if (running.asked && pending.some((action) => action.id === running.asked?.id)) return;
+    running.asked = pending[0];
+    if (running.asked) store.append({ type: 'task.asked', taskId, question: running.asked.question });
   };
 
-  const outcomeOf = async (taskId: TaskId, abort: AbortController, inbox: PushInbox): Promise<TaskOutcome> => {
+  const follow = async (task: Task, running: Running, session: BrowsySession): Promise<void> => {
+    const paths = new Map<SessionId, string>([[session.id, session.path]]);
+    const calls = new Map<string, Extract<Item, { kind: 'tool_call' }>>();
+    let steps = 0;
+    const record = (event: SessionEvent): void => {
+      if (event.type === 'child') paths.set(event.child, event.path);
+      else if (event.type === 'waiting' || event.type === 'status' || event.type === 'ended') ask(task.id, running);
+      if (event.type !== 'item') return;
+      const { item } = event;
+      deps.onItem?.(task, event.session, item);
+      if (item.kind === 'tool_call') calls.set(`${event.session}:${item.id}`, item);
+      if (item.kind !== 'tool_result') return;
+      const call = calls.get(`${event.session}:${item.callId}`);
+      if (!call) return;
+      calls.delete(`${event.session}:${item.callId}`);
+      store.append({ type: 'step.tool', taskId: task.id, step: ++steps, agent: paths.get(event.session) ?? '', tool: call.name, args: call.args, ok: item.result.kind !== 'error', output: textOf(item.result) });
+    };
+    for await (const event of session.events()) {
+      try {
+        record(event);
+      } catch (error) {
+        console.error(`Could not record a ${event.type} event of task ${task.id}:`, error);
+      }
+    }
+  };
+
+  const run = async (taskId: TaskId, running: Running): Promise<Ended> => {
     store.append({ type: 'task.started', taskId });
     const task = store.state().tasks.get(taskId);
     if (!task) return { kind: 'failed', error: 'task vanished' };
     try {
-      const taskDeps: RunTaskDeps = {
-        task,
-        complete: (req) => deps.router.complete(task.model, req),
-        browser: deps.browser,
-        emit: (body) => void store.append(body),
-        inbox,
-        signal: abort.signal,
-        maxSteps: deps.maxSteps,
-        contextTokens: deps.router.endpoints().find((endpoint) => endpoint.name === task.model.endpoint)?.contextTokens ?? 32_000,
-      };
-      return await deps.runTask(traceTaskDeps(taskDeps, telemetry));
+      const session = deps.agent(task).start(task.request, { browser: browserFor(taskId), signal: running.abort.signal, slug: task.title });
+      running.session = session;
+      for (const text of mail.get(taskId) ?? []) session.send(text);
+      mail.delete(taskId);
+      await follow(task, running, session);
+      const result = await session.result();
+      return result.kind === 'needs_you' ? { kind: 'failed', error: 'The session ended while it waited for the person.' } : result;
     } catch (error) {
-      if (abort.signal.aborted) return { kind: 'stopped' };
+      if (running.abort.signal.aborted) return { kind: 'stopped', by: 'you' };
       return { kind: 'failed', error: error instanceof Error ? error.message : String(error) };
     }
   };
 
   const launch = (taskId: TaskId): void => {
-    const abort = new AbortController();
-    const inbox = inboxFor(taskId);
+    const running: Running = { abort: new AbortController(), done: Promise.resolve() };
+    live.set(taskId, running);
     // Each task is its own trace, whatever started it: a message, or the task before it in the queue.
-    const done = telemetry.inTrace(taskId, () =>
-      outcomeOf(taskId, abort, inbox).then((outcome) => {
+    running.done = telemetry.inTrace(taskId, () =>
+      run(taskId, running).then((result) => {
         live.delete(taskId);
         mail.delete(taskId);
-        if (outcome.kind === 'done') store.append({ type: 'task.done', taskId, answer: outcome.answer });
-        else if (outcome.kind === 'failed') store.append({ type: 'task.failed', taskId, error: outcome.error });
+        if (result.kind === 'done') store.append({ type: 'task.done', taskId, answer: result.answer });
+        else if (result.kind === 'failed') store.append({ type: 'task.failed', taskId, error: result.error });
+        else if (result.by === 'stuck') store.append({ type: 'task.failed', taskId, error: 'I kept repeating steps that changed nothing, so I stopped.' });
         else store.append({ type: 'task.stopped', taskId });
         const next = waiting.shift();
         if (next) launch(next);
       }),
     );
-    live.set(taskId, { abort, inbox, done });
   };
 
   const isOpen = (taskId: TaskId): boolean => {
@@ -130,7 +153,19 @@ export function createRunner(deps: {
       else waiting.push(taskId);
     },
     deliver(taskId, text) {
-      if (isOpen(taskId)) inboxFor(taskId).push(text);
+      if (!isOpen(taskId)) return;
+      const running = live.get(taskId);
+      const session = running?.session;
+      if (!running || !session) {
+        mail.set(taskId, [...(mail.get(taskId) ?? []), text]);
+        return;
+      }
+      const asked = session.waiting().find((action) => action.id === running.asked?.id);
+      // With nothing asked, the message steers the task: the orchestrator reads it at its next step.
+      if (!asked) return session.send(text);
+      if (asked.reason !== 'question' && YES.test(text.trim())) session.approve(asked.id);
+      else session.answer(asked.id, text);
+      ask(taskId, running);
     },
     stop(taskId) {
       const running = live.get(taskId);
@@ -152,6 +187,13 @@ export function createRunner(deps: {
     },
     async idle() {
       while (live.size > 0) await Promise.all([...live.values()].map((entry) => entry.done));
+    },
+    session(id) {
+      for (const { session } of live.values()) {
+        const found = session && findSession(session, id);
+        if (found) return found;
+      }
+      return undefined;
     },
   };
 }
