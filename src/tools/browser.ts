@@ -158,6 +158,9 @@ function clickLine(args: TargetArgs, touch: Touch, verb: string): string {
   return `${verb} ${subject(args)}: hit ${nameElement(touch.target)}${touch.target.role || touch.target.frame !== undefined ? '' : ', which is not a button, link or field'}.`;
 }
 
+/** For actions that move the pointer to a ref without the click being the point: say when something else was in the way. */
+const coverNote = (touch: Touch | undefined): string => (touch?.cover ? ` The pointer landed on ${nameElement(touch.cover)}, which lies on top of it.` : '');
+
 // ---------- the table ----------
 
 const ACTIONS: { [K in ActionName]: Def<ActionArgs[K]> } = {
@@ -197,7 +200,7 @@ const ACTIONS: { [K in ActionName]: Def<ActionArgs[K]> } = {
       if (args.ref !== undefined) {
         if (!touch?.target?.field) throw new ToolFailure('bad_args', `${subject(args, touch)} is not a field, so nothing was typed. Click it, then type with no ref to type at the caret.`);
         const result = await call(page, { tool: 'type', ref: args.ref, text: args.text, ...submit });
-        return { line: `type ${subject(args, touch)}: ok.${result.output ? ` ${result.output}` : ''}` };
+        return { line: `type ${subject(args, touch)}: ok.${result.output ? ` ${result.output}` : ''}${coverNote(touch)}` };
       }
       if (targetOf(args)) {
         await call(page, { tool: 'type_at', ...pointOf(touch), text: args.text, ...submit });
@@ -242,7 +245,7 @@ const ACTIONS: { [K in ActionName]: Def<ActionArgs[K]> } = {
     reach: must,
     async run(args, touch, { page }) {
       await call(page, { tool: 'hover', ...pointOf(touch) });
-      return { line: `hover ${subject(args, touch)}: ok.` };
+      return { line: `hover ${subject(args, touch)}: ok.${coverNote(touch)}` };
     },
   },
   drag: {

@@ -43,7 +43,7 @@ const HOME = page(
 
    <h2>Form</h2>
    <form onsubmit="say('sent ' + this.elements.note.value); return false">
-     <label for="note">Note</label> <input id="note" name="note" type="text" onkeydown="window.lastKey = event.key">
+     <label for="note" style="cursor:pointer">Note</label> <input id="note" name="note" type="text" onkeydown="window.lastKey = event.key">
      <label><input id="agree" type="checkbox" onchange="say('agree ' + this.checked)"> I agree</label>
      <label for="when">Date</label> <input id="when" name="when" type="date" onchange="say('date ' + this.value)">
      <label for="size">Size</label> <select id="size" name="size" onchange="say('size ' + this.value)"><option value="s">Small</option><option value="l">Large</option></select>
@@ -69,7 +69,7 @@ const COVERED = page(
    <label for="from">Where from</label> <input id="from" type="text">
    <button id="search" onclick="document.getElementById('out').textContent = 'Searching flights'">Search flights</button>
    <p id="out">Idle</p>
-   <div id="backdrop" style="position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.5)">
+   <div id="backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,.5)">
      <div id="box" style="position:absolute;left:25%;top:5%;width:50%;height:70%;background:#fff;padding:16px">
        <div class="modal-close" style="position:absolute;right:8px;top:8px;cursor:pointer;width:24px;height:24px" onclick="document.getElementById('backdrop').remove()">${icon()}</div>
        <h2>Log in or sign up</h2>

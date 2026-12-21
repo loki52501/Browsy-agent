@@ -263,6 +263,7 @@ test('icon-only buttons have names: from an svg title, a title, the words in the
     assert.match(page, /^e\d+ button "icon near "Basket total 12\.00""$/m, 'the text beside it');
     assert.match(page, /^e\d+ button "cart \(icon\)"$/m, 'a div with a hand cursor and a click handler');
     assert.equal(/^e\d+ \w+ ""$/m.test(page), false, 'no control is left without a name');
+    assert.equal(/^e\d+ button "Note"$/m.test(page), false, 'a label with a hand cursor names its field; it is not listed as one more button');
 
     assert.match(ok(await w.run('click', { ref: await w.ref('button', 'cart (icon)') })).output, /^click e\d+ \(button "cart \(icon\)"\): ok\./);
     assert.equal(await w.text('status'), 'cart pressed');
@@ -283,6 +284,9 @@ test('a pop-up that covers the page is reported with its way out, and a click on
     assert.match(missed.output, /^click e\d+ \(button "Search flights"\): the click landed on .*, which lies on top of it, and not on e\d+\./);
     assert.match(missed.output, /A pop-up covers the page/, 'the pop-up is named again beside the click that it swallowed');
     assert.equal(await w.text('out'), 'Idle', 'the covered button was not pressed');
+
+    const under = ok(await w.run('type', { ref: await w.ref('textbox', 'Where from'), text: 'Delhi' }));
+    assert.match(under.output, /^type e\d+ \(textbox "Where from"\): ok\. The pointer landed on .*, which lies on top of it\./, 'typing into a covered field says the pointer did not reach it');
 
     const closed = ok(await w.run('click', { ref: close }));
     assert.match(closed.output, /The pop-up is gone\./);

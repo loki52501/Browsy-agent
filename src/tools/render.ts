@@ -89,6 +89,12 @@ export const EFFECT_WORDS: Record<Effect, string> = {
 /** An element in a sentence: button "Count" (e12). */
 export function nameElement(element: ElementFacts): string {
   if (element.frame !== undefined) return 'a frame from another site, which cannot be read from here';
-  const what = element.role ? `${element.role} "${element.name}"` : element.name ? `the text "${element.name}" (${element.tag})` : `a ${element.tag}`;
+  const what = element.role
+    ? element.name
+      ? `${element.role} "${element.name}"`
+      : `an unnamed ${element.role} (${element.tag})`
+    : element.name
+      ? `the text "${element.name}" (${element.tag})`
+      : `a ${element.tag}`;
   return element.ref ? `${what} (${element.ref})` : what;
 }

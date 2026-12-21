@@ -133,7 +133,10 @@ export function pageLib(start: number) {
     );
     let name = clean(candidates.find((c) => c && c.trim()), 80);
     // An icon-only control: say what the icon is if the markup hints at it, else what it sits next to.
-    if (!name && !isField(el)) {
+    // A large block with no words (a backdrop) is not an icon and stays unnamed.
+    const rect = el.getBoundingClientRect();
+    const iconSized = (rect.width <= 64 && rect.height <= 64) || !!el.querySelector('svg,img,i,use') || el.matches('svg,img');
+    if (!name && !isField(el) && iconSized) {
       const hint = iconHint(el);
       const near = hint ? '' : nearText(el);
       name = hint ? `${hint} (icon)` : near ? `icon near "${near}"` : '';
@@ -170,6 +173,8 @@ export function pageLib(start: number) {
     const tooBig = window.innerWidth * window.innerHeight * 0.3;
     for (const el of Array.from(document.body?.querySelectorAll('*') ?? [])) {
       if (!hand(el) || hand(el.parentElement) || el.closest(SELECTOR) || Array.from(el.querySelectorAll(SELECTOR)).some(visible)) continue;
+      // A label beside its field is that field's name, not one more button.
+      if (el instanceof HTMLLabelElement && el.control && visible(el.control)) continue;
       const rect = el.getBoundingClientRect();
       if (rect.width * rect.height <= tooBig && visible(el)) found.push(el);
     }
@@ -182,9 +187,10 @@ export function pageLib(start: number) {
     const vh = window.innerHeight;
     const floats = (node: Element): boolean => {
       if (node.matches(DIALOG)) return true;
+      // Whatever is hit at the point is already on top, so a fixed layer needs no z-index to count.
+      // An absolute one does: pages are full of absolute blocks that are part of the layout.
       const style = getComputedStyle(node);
-      const z = parseInt(style.zIndex, 10);
-      if (!((style.position === 'fixed' && z >= 1) || (style.position === 'absolute' && z >= 10))) return false;
+      if (style.position !== 'fixed' && !(style.position === 'absolute' && parseInt(style.zIndex, 10) >= 10)) return false;
       const rect = node.getBoundingClientRect();
       return rect.width >= vw * 0.25 && rect.height >= vh * 0.25;
     };
