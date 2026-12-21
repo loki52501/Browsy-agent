@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The monitoring web panel</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&amp;family=Caveat:wght@600;700&amp;family=Permanent+Marker&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.b1{border:2.5px solid #2b2a28;border-radius:255px 15px 225px 15px/15px 225px 15px 255px}
+.b2{border:2.5px solid #2b2a28;border-radius:15px 225px 15px 255px/255px 15px 225px 15px}
+.b3{border:2px solid #2b2a28;border-radius:225px 18px 255px 12px/14px 255px 16px 225px}
+.n{flex:none;display:inline-flex;width:26px;height:26px;align-items:center;justify-content:center;border:2.5px solid #6a3d9a;border-radius:50% 44% 54% 46%;color:#6a3d9a;font:700 16px Kalam,sans-serif;background:#ffffff}
+.ln{height:0;border-top:2.5px solid #a9a59b;border-radius:50%}
+button{font:inherit;color:inherit;cursor:default}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; padding: 34px 40px; display: flex; flex-direction: column; gap: 14px; background: radial-gradient(#d6d2c8 1.2px, transparent 1.4px) 0 0 / 24px 24px, #fbfaf5; font-family: Kalam, 'Comic Sans MS', sans-serif; color: #2b2a28; overflow: hidden">
+<div style="display: flex; align-items: baseline; justify-content: space-between; gap: 24px">
+<h1 style="margin: 0; font: 400 40px/1.1 'Permanent Marker', cursive; transform: rotate(0.7deg)">8. The monitoring web panel</h1>
+<div style="font: 700 27px/1 Caveat, cursive; color: #b3261e; transform: rotate(-1.4deg)">for watching; tasks still come by phone or Telegram</div>
+</div>
+<div style="flex: 1; min-height: 0; display: flex; gap: 26px">
+<div class="b2" style="flex: 1; min-width: 0; display: flex; flex-direction: column; background: #ffffff; transform: rotate(0.3deg); overflow: hidden">
+<div style="display: flex; align-items: center; gap: 8px; padding: 9px 14px; background: #f0e3ff; border-bottom: 2.5px solid #2b2a28; font-size: 16px">
+<b style="font-size: 19px; margin-right: 10px">Browsy monitor</b>
+<button type="button" class="b3" style="padding: 2px 12px; background: #6a3d9a; color: #ffffff; border-color: #6a3d9a; font-weight: 700">Live</button>
+<button type="button" class="b2" style="padding: 2px 12px; background: #ffffff">Runs</button>
+<button type="button" class="b3" style="padding: 2px 12px; background: #ffffff">Memory</button>
+<button type="button" class="b2" style="padding: 2px 12px; background: #ffffff">Routines</button>
+<button type="button" class="b3" style="padding: 2px 12px; background: #ffffff">Machines</button>
+<button type="button" class="b2" style="padding: 2px 12px; background: #ffffff">Cost</button>
+<button type="button" class="b3" style="padding: 2px 12px; background: #ffffff">Models</button>
+</div>
+<div style="flex: 1; min-height: 0; display: flex">
+<div style="width: 200px; flex: none; box-sizing: border-box; padding: 12px; border-right: 2.5px solid #2b2a28; display: flex; flex-direction: column; gap: 8px; background: #f6f4ee; font-size: 15px; line-height: 1.25">
+<b style="font-size: 17px">Running now</b>
+<div class="b3" style="padding: 4px 9px; border-color: #b8650a; background: #fdf1dd"><b>Cheapest laptop</b><br>Telegram, lead + 3 workers</div>
+<div class="b2" style="padding: 4px 9px; background: #ffffff"><b>Table at Luca's</b><br>phone call, 1 agent</div>
+<div class="b3" style="padding: 4px 9px; border-style: dashed; color: #6b6862"><b>Morning digest</b><br>routine, due 7:30</div>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px">
+<div class="b3" style="flex: 1; min-height: 0; position: relative; display: flex; box-sizing: border-box; border-color: #1f4e9c">
+<svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M2 3 L98 97 M97 4 L3 96" stroke="#d3cfc4" stroke-width="0.5" fill="none"></path></svg>
+<div class="b2" style="margin: auto; position: relative; padding: 5px 16px; background: #ffffff; font-size: 20px; text-align: center; transform: rotate(-1.5deg)">live browser view<br>from Notte</div>
+</div>
+<div style="display: flex; gap: 8px; font-size: 14px">
+<div class="b2" style="flex: 1; padding: 3px 8px; background: #e4ecfb; border-color: #1f4e9c">worker 1: shop.test</div>
+<div class="b3" style="flex: 1; padding: 3px 8px; background: #ffffff">worker 2: store.test</div>
+<div class="b2" style="flex: 1; padding: 3px 8px; background: #ffffff">worker 3: deals.test</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 4px; font-size: 15px">
+<div style="padding-left: 10px; border-left: 2.5px solid #2b2a28">opened shop.test, sorted by price</div>
+<div style="padding: 3px 8px 3px 10px; border-left: 5px solid #a97a1f; background: #f7edd5"><b style="color: #8a6412">Caught and fixed.</b> Banner blocked the click; closed it.</div>
+<div style="padding-left: 10px; border-left: 2.5px solid #2b2a28">read the price: $649</div>
+</div>
+</div>
+<div style="width: 290px; flex: none; box-sizing: border-box; padding: 12px; border-left: 2.5px dashed #2b2a28; display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 1.25">
+<b style="font-size: 17px">Model and tool calls</b>
+<div class="b3" style="padding: 3px 8px"><b>Claude</b> plan, 1.9 s, 2,100 tokens</div>
+<div class="b2" style="padding: 3px 8px"><b>search</b> Parallel: "shop.test laptops", 5 results</div>
+<div class="b3" style="padding: 3px 8px"><b>act</b> click e31: page changed, 430 ms</div>
+<div class="b2" style="padding: 3px 8px; background: #f0e3ff; border-color: #6a3d9a"><b>Jev</b> what blocks the click? cookie banner 0.94</div>
+<div class="b3" style="padding: 3px 8px"><b>act</b> site.dismissCookieBanner: ok</div>
+<div class="b2" style="padding: 3px 8px; background: #f7edd5; border-color: #a97a1f"><b>reinforce</b> shop.test: 1 note saved</div>
+<div style="flex: 1"></div>
+<div style="color: #6b6862">click a row for the exact request and result</div>
+</div>
+</div>
+<div style="display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-top: 2.5px solid #2b2a28; background: #f6f4ee; font-size: 15px">
+<span>12 steps</span><span>1 caught, 1 fixed</span><span>0:48</span><span>$0.07</span>
+<div style="flex: 1"></div>
+<button type="button" class="b3" style="padding: 2px 14px; background: #ffffff; border-color: #b3261e; color: #b3261e; font-weight: 700">Stop</button>
+<button type="button" class="b2" style="padding: 2px 12px; background: #ffffff">Full trace in TraceRoot</button>
+</div>
+</div>
+<div style="width: 360px; flex: none; display: flex; flex-direction: column; gap: 9px; font-size: 17px; line-height: 1.2">
+<b style="font-size: 21px; color: #6a3d9a">What it shows</b>
+<div style="display: flex; gap: 9px"><span class="n">1</span><span>Every task on every channel, live.</span></div>
+<div style="display: flex; gap: 9px"><span class="n">2</span><span>What the agent sees: the browser view, one tile per worker in a team.</span></div>
+<div style="display: flex; gap: 9px"><span class="n">3</span><span>Every model call, tool call, search and quick judgment, with time and cost.</span></div>
+<div style="display: flex; gap: 9px"><span class="n">4</span><span>What it learned: site notes and site classes, with their scores.</span></div>
+<div style="display: flex; gap: 9px"><span class="n">5</span><span>Machines and browser sessions running now, and what they cost.</span></div>
+<div style="margin-top: 6px; padding: 12px 15px; background: #fff3a8; box-shadow: 3px 4px 0 rgba(43, 42, 40, 0.15); font: 700 22px/1.17 Caveat, cursive; transform: rotate(-1.2deg)">Read-only, except Stop. It runs on the control service's event stream, with TraceRoot as the deep store behind it.</div>
+<div style="font: 700 23px/1.15 Caveat, cursive; color: #b3261e; transform: rotate(0.8deg)">Behind a sign-in: it shows your pages and your tasks.</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

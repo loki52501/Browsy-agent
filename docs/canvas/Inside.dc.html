@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>What goes inside Chromium</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&amp;family=Caveat:wght@600;700&amp;family=Permanent+Marker&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.b1{border:2.5px solid #2b2a28;border-radius:255px 15px 225px 15px/15px 225px 15px 255px}
+.b2{border:2.5px solid #2b2a28;border-radius:15px 225px 15px 255px/255px 15px 225px 15px}
+.b3{border:2px solid #2b2a28;border-radius:225px 18px 255px 12px/14px 255px 16px 225px}
+</style>
+</helmet>
+<div style="position: relative; width: 1440px; height: 1040px; background: radial-gradient(#d6d2c8 1.2px, transparent 1.4px) 0 0 / 24px 24px, #fbfaf5; font-family: Kalam, 'Comic Sans MS', sans-serif; font-size: 17px; line-height: 22px; color: #2b2a28; overflow: hidden">
+<div class="b1" style="position: absolute; left: 64px; top: 140px; width: 1000px; height: 320px; box-sizing: border-box; border-style: dashed; border-color: #b8650a; background: #fdf1dd; transform: rotate(-0.2deg)"></div>
+<div class="b2" style="position: absolute; left: 64px; top: 520px; width: 1000px; height: 290px; box-sizing: border-box; background: #eef3fb; transform: rotate(0.2deg)"></div>
+<div class="b3" style="position: absolute; left: 64px; top: 870px; width: 1000px; height: 106px; box-sizing: border-box; background: repeating-linear-gradient(-45deg, #f1efe8 0 8px, #e2dfd5 8px 10px)"></div>
+<svg role="img" aria-label="From our layer down to the Chrome layer: browser features" width="8" height="59" viewBox="0 0 8 59" preserveAspectRatio="none" style="position: absolute; left: 256px; top: 460px; width: 8px; height: 59px; overflow: visible; fill: none; stroke: #2b2a28; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-1" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#2b2a28" stroke="none" style="stroke: none; fill: #2b2a28; fill: context-stroke"/></marker></defs><path d="M 4 0 L 4 55" marker-end="url(#dc-arrow-head-filled-1)"></path></svg>
+<svg role="img" aria-label="From our layer down to the Chrome layer: AI plumbing" width="8" height="59" viewBox="0 0 8 59" preserveAspectRatio="none" style="position: absolute; left: 856px; top: 460px; width: 8px; height: 59px; overflow: visible; fill: none; stroke: #2b2a28; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-2" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#2b2a28" stroke="none" style="stroke: none; fill: #2b2a28; fill: context-stroke"/></marker></defs><path d="M 4 0 L 4 55" marker-end="url(#dc-arrow-head-filled-2)"></path></svg>
+<svg role="img" aria-label="From the Chrome layer down to the engine" width="8" height="59" viewBox="0 0 8 59" preserveAspectRatio="none" style="position: absolute; left: 560px; top: 810px; width: 8px; height: 59px; overflow: visible; fill: none; stroke: #2b2a28; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-3" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#2b2a28" stroke="none" style="stroke: none; fill: #2b2a28; fill: context-stroke"/></marker></defs><path d="M 4 0 L 4 55" marker-end="url(#dc-arrow-head-filled-3)"></path></svg>
+<div style="position: absolute; left: 64px; top: 50px; font: 400 40px/1.1 'Permanent Marker', cursive; transform: rotate(-0.8deg)">3. What goes inside Chromium</div>
+<div class="b3" style="position: absolute; left: 88px; top: 196px; width: 222px; height: 244px; box-sizing: border-box; padding: 12px 14px; display: flex; align-items: flex-start; background: #ffffff; transform: rotate(-0.4deg)"><span><b style="font-size: 19px">Per window</b><br>Layout switch: side or top<br>Sidebar: spaces, groups, tasks<br>Chat panel<br>Agent tabs</span></div>
+<div class="b2" style="position: absolute; left: 326px; top: 196px; width: 222px; height: 244px; box-sizing: border-box; padding: 12px 14px; display: flex; align-items: flex-start; background: #ffffff; transform: rotate(0.3deg)"><span><b style="font-size: 19px">Per tab</b><br>Page watcher: tells the agent what changed<br>Agent cursor on the page<br>Tab preview</span></div>
+<div class="b3" style="position: absolute; left: 564px; top: 196px; width: 222px; height: 244px; box-sizing: border-box; padding: 12px 14px; display: flex; align-items: flex-start; background: #ffffff; transform: rotate(0.4deg)"><span><b style="font-size: 19px">Per profile</b><br>Memory service<br>Tasks and routines<br>Vault for passwords<br>Agent runtime: reason, act, reinforce</span></div>
+<div class="b2" style="position: absolute; left: 802px; top: 196px; width: 222px; height: 244px; box-sizing: border-box; padding: 12px 14px; display: flex; align-items: flex-start; background: #ffffff; transform: rotate(-0.3deg)"><span><b style="font-size: 19px">Whole app</b><br>Model router: Claude, Jev<br>Monitor page<br>Updater, name and icon</span></div>
+<div class="b3" style="position: absolute; left: 88px; top: 572px; width: 146px; height: 72px; box-sizing: border-box; padding: 6px; display: flex; align-items: center; justify-content: center; text-align: center; background: #ffffff">Tabs and tab groups</div>
+<div class="b2" style="position: absolute; left: 246px; top: 572px; width: 146px; height: 72px; box-sizing: border-box; padding: 6px; display: flex; align-items: center; justify-content: center; text-align: center; background: #ffffff">Vertical tab bar</div>
+<div class="b3" style="position: absolute; left: 404px; top: 572px; width: 146px; height: 72px; box-sizing: border-box; padding: 6px; display: flex; align-items: center; justify-content: center; text-align: center; background: #ffffff">Split view</div>
+<div class="b2" style="position: absolute; left: 562px; top: 572px; width: 146px; height: 72px; box-sizing: border-box; padding: 6px; display: flex; align-items: center; justify-content: center; text-align: center; background: #ffffff">Side panel</div>
+<div class="b3" style="position: absolute; left: 720px; top: 572px; width: 146px; height: 72px; box-sizing: border-box; padding: 6px; display: flex; align-items: center; justify-content: center; text-align: center; background: #ffffff">Address bar, history, bookmarks</div>
+<div class="b2" style="position: absolute; left: 878px; top: 572px; width: 146px; height: 72px; box-sizing: border-box; padding: 6px; display: flex; align-items: center; justify-content: center; text-align: center; background: #ffffff">Extensions, passwords</div>
+<div class="b2" style="position: absolute; left: 88px; top: 700px; width: 225px; height: 88px; box-sizing: border-box; padding: 8px 10px; display: flex; align-items: center; justify-content: center; text-align: center; background: #fff8dc; border-color: #8a6d00"><span><b>Actor tools</b><br>click, type, scroll, navigate</span></div>
+<div class="b3" style="position: absolute; left: 325px; top: 700px; width: 225px; height: 88px; box-sizing: border-box; padding: 8px 10px; display: flex; align-items: center; justify-content: center; text-align: center; background: #fff8dc; border-color: #8a6d00"><span><b>Page content for models</b><br>the page as a labelled tree</span></div>
+<div class="b2" style="position: absolute; left: 562px; top: 700px; width: 225px; height: 88px; box-sizing: border-box; padding: 8px 10px; display: flex; align-items: center; justify-content: center; text-align: center; background: #fff8dc; border-color: #8a6d00"><span><b>Text embeddings</b><br>search by meaning</span></div>
+<div class="b3" style="position: absolute; left: 799px; top: 700px; width: 225px; height: 88px; box-sizing: border-box; padding: 8px 10px; display: flex; align-items: center; justify-content: center; text-align: center; background: #fff8dc; border-color: #8a6d00"><span><b>On-device model service</b><br>runs a small model locally</span></div>
+<div style="position: absolute; left: 88px; top: 152px; font-size: 21px; line-height: 26px; font-weight: 700; color: #8a4b06">Our layer: the folder src/browsy/. Everything we write goes here.</div>
+<div style="position: absolute; left: 88px; top: 532px; font-size: 21px; line-height: 26px; font-weight: 700; color: #1f4e9c">Chrome layer: already in Chromium. We switch it on, restyle it, call it.</div>
+<div style="position: absolute; left: 88px; top: 660px; font: 700 25px/28px Caveat, cursive; color: #8a6d00">AI plumbing, made for Google's own assistant:</div>
+<div style="position: absolute; left: 88px; top: 884px; font-size: 21px; line-height: 26px; font-weight: 700">Engine. We leave it alone.</div>
+<div style="position: absolute; left: 88px; top: 920px; width: 950px">Blink draws pages · V8 runs JavaScript · network · graphics · the sandbox that keeps pages apart</div>
+<div style="position: absolute; left: 272px; top: 481px; width: 44px; font-size: 14px; line-height: 16px; color: #6b6862">calls</div>
+<div style="position: absolute; left: 872px; top: 481px; width: 120px; font-size: 14px; line-height: 16px; color: #6b6862">calls, wrapped</div>
+<div style="position: absolute; left: 576px; top: 831px; width: 80px; font-size: 14px; line-height: 16px; color: #6b6862">built on</div>
+<div style="position: absolute; left: 1104px; top: 150px; width: 272px; box-sizing: border-box; padding: 14px 16px; background: #fff3a8; box-shadow: 3px 4px 0 rgba(43, 42, 40, 0.15); font: 700 23px/1.18 Caveat, cursive; transform: rotate(1.4deg)">Rule 1: our code lives in our own folder.<br>Rule 2: replace a Chromium file only when we must.<br>Rule 3: change Chromium itself last, in tiny pieces.<br><span style="color: #6b5a00">That is how Brave keeps up.</span></div>
+<div style="position: absolute; left: 1104px; top: 540px; width: 272px; box-sizing: border-box; padding: 14px 16px; background: #ffd9d2; box-shadow: 3px 4px 0 rgba(43, 42, 40, 0.15); font: 700 23px/1.18 Caveat, cursive; transform: rotate(-1.2deg)">The AI parts change often and have no public door. Inside our own build we can call them, through one thin wrapper of ours.</div>
+<div style="position: absolute; left: 1104px; top: 880px; width: 272px; font: 700 24px/1.15 Caveat, cursive; color: #b3261e; transform: rotate(-1deg)">Chromium ships every 2 weeks. Small changes keep us able to follow.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1040}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

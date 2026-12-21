@@ -1,0 +1,65 @@
+# Browsy working memory for the coding agent.
+# Read at the start of every session. Update it whenever you start a piece of work,
+# finish one, hit a blocker, or the user decides something. Keep it short and current:
+# this is the state of the work, not a diary. A hook blocks the end of a turn that
+# changed project files without updating this file.
+
+project: Browsy
+updated: 2026-12-21T03:08:00-08:00
+
+now:
+  task: none
+  step: none
+  started: null
+
+next:
+  - Port CATScan's Traces and Trace screens into web/ (React, own package), served by the panel at /monitor
+  - Build the Agent, Session, Tool, Memory and Model classes as drawn on the class board
+  - Build Monitor, Flag, Fixer, ToolSmith and ToolTest (watch-and-fix path)
+  - Trial then build tool jobs: Claude Code headless in a fresh smol machine, driven by a job queue
+
+done:
+  - when: 2026-12-21
+    what: memory.yaml with SessionStart, UserPromptSubmit and Stop hooks; brief for the next session
+    proof: hook scripts pipe-tested (block, allow, no loop); docs/next-session-prompt.md
+  - when: 2026-12-21
+    what: CATScan capture, storage and read API ported into src/monitor
+    proof: npm test 198 pass; node explore/imax/scripted.ts prints a three-level trace tree
+  - when: 2026-12-21
+    what: Code actions capped at 5 lines
+    proof: test/change.test.ts
+  - when: 2026-12-21
+    what: Multi-agent test on real Notte browsers (13 agents, 6 at once)
+    proof: explore/imax/out summary and videos
+  - when: 2026-12-20
+    what: Agent pointer, change reports, append-only history with caching
+    proof: test/pointer.test.ts, test/change.test.ts
+  - when: 2026-12-20
+    what: Slice 1 service (Telegram gateway, queue, agent loop, model endpoints, browser control, panel)
+    proof: npm test
+
+blocked:
+  - what: Anthropic API key is over its spend limit until 2027-01-01
+    needs: the user to raise the limit; use the OpenAI endpoint meanwhile
+  - what: TraceRoot detectors and labels
+    needs: the user to create them in the TraceRoot web console (the API key is refused)
+  - what: smol account runs one machine at a time
+    needs: a key from the user's paid smol account
+
+decisions:
+  # Only what changes how code is written. Full list: the two boards and docs/next-session-prompt.md.
+  - Always stop for paying and for typing a password; otherwise the model judges what needs the user
+  - Code actions are 5 lines at most; learned tools may be longer but must implement the Tool interface
+  - One orchestrator per request, at most three levels (orchestrator, subordinate, worker)
+  - Use each provider's own trained tools (Claude browser toolset, OpenAI computer tool); one executor underneath
+  - Everything runs in Notte browsers, not local Chrome, except in tests
+  - Tool jobs run Claude Code in a fresh smol machine per job, started only by the job queue; the owner's sign-in token stays in smol's secret store
+  - Target deployment is an AWS instance plus one smol machine; the panel stays on 127.0.0.1 behind a tunnel
+  - Monitoring is CATScan; our own log stays the source of truth, TraceRoot is a second copy
+
+pointers:
+  class_board: https://claude.ai/artifact/KYRX2buoQkv7mBohEsegjn
+  data_flow_board: https://claude.ai/artifact/9CMqo9BGd3hVK5JpXfQaWW
+  service_findings: docs/explore/
+  catscan_source: https://github.com/loki52501/Browser_agent
+  shared_shapes: src/contracts.ts

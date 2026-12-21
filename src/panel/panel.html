@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browsy monitor</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff; --fg: #1c1c1f; --muted: #6a6a73; --line: #e2e2e6; --soft: #f5f5f7; --pick: #e8eefc;
+    --accent: #2f5bd3; --ok: #187a3c; --warn: #9a5a00; --bad: #b3261e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #131316; --fg: #e6e6ea; --muted: #9a9aa3; --line: #2b2b31; --soft: #1b1b20; --pick: #1f2a45;
+      --accent: #86a8ff; --ok: #57c27a; --warn: #e2a64a; --bad: #ff7d73;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: baseline; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 15px; }
+  #conn { color: var(--muted); font-size: 12px; }
+  #conn.live { color: var(--ok); }
+  main { display: grid; grid-template-columns: minmax(300px, 420px) 1fr; height: calc(100vh - 38px); }
+  aside { border-right: 1px solid var(--line); overflow: auto; }
+  section { padding: 10px 14px; }
+  h2 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--soft); }
+  tbody tr.picked { background: var(--pick); }
+  .empty { color: var(--muted); padding: 6px 0; }
+  .status { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: 12px; border: 1px solid currentColor; white-space: nowrap; }
+  .s-queued, .s-stopped { color: var(--muted); }
+  .s-running { color: var(--accent); }
+  .s-waiting_user { color: var(--warn); }
+  .s-done { color: var(--ok); }
+  .s-failed { color: var(--bad); }
+  .small { color: var(--muted); font-size: 12px; }
+  .mono, pre { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+  pre { margin: 3px 0 0; padding: 4px 6px; background: var(--soft); border-radius: 4px; white-space: pre-wrap; word-break: break-word; max-height: 16em; overflow: auto; }
+  #detail { overflow: auto; }
+  #detail-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+  #detail-head h2 { font-size: 16px; text-transform: none; letter-spacing: 0; color: var(--fg); margin: 0; }
+  .facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 8px 0; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; white-space: pre-wrap; word-break: break-word; }
+  button { font: inherit; padding: 2px 10px; border-radius: 4px; border: 1px solid var(--line); background: var(--soft); color: var(--fg); cursor: pointer; }
+  button.stop { border-color: var(--bad); color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  input, select { font: inherit; padding: 2px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--fg); }
+  a { color: var(--accent); }
+  ol#timeline { list-style: none; margin: 0; padding: 0; }
+  ol#timeline li { display: grid; grid-template-columns: 62px 70px 1fr; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+  .when { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+  .kind { font-weight: 600; font-size: 12px; }
+  .k-model { color: var(--accent); }
+  .k-action { color: var(--ok); }
+  .k-anomaly, .k-failed { color: var(--bad); }
+  .k-person, .k-asked { color: var(--warn); }
+  .k-task, .k-sent, .k-browser { color: var(--muted); }
+  .bad { color: var(--bad); }
+  .calls { margin: 3px 0 0; padding-left: 16px; }
+  .model-row { display: grid; grid-template-columns: 48px 110px 1fr auto; gap: 6px; align-items: center; margin-bottom: 6px; }
+  .model-row input { min-width: 0; }
+  #model-msg { min-height: 1.4em; }
+  @media (max-width: 760px) {
+    main { grid-template-columns: 1fr; height: auto; }
+    aside { border-right: 0; border-bottom: 1px solid var(--line); }
+    aside, #detail { overflow: visible; }
+  }
+</style>
+</head>
+<body>
+<header><h1>Browsy monitor</h1><span id="conn">connecting</span></header>
+<main>
+  <aside>
+    <section>
+      <h2>Tasks</h2>
+      <table>
+        <thead><tr><th>Task</th><th>Status</th><th class="num">Steps</th><th>Channel</th></tr></thead>
+        <tbody id="task-rows"></tbody>
+      </table>
+      <div id="no-tasks" class="empty">No tasks yet.</div>
+    </section>
+    <section>
+      <h2>Models</h2>
+      <div id="models"></div>
+      <div id="model-msg" class="small"></div>
+      <div id="endpoints" class="small"></div>
+    </section>
+  </aside>
+  <section id="detail">
+    <div id="no-pick" class="empty">Pick a task to see its timeline.</div>
+    <div id="picked" hidden>
+      <div id="detail-head"><h2 id="d-title"></h2><span id="d-status"></span><button id="d-stop" class="stop" hidden>Stop</button><a id="d-live" target="_blank" rel="noopener noreferrer" hidden>Live browser view</a></div>
+      <dl class="facts" id="d-facts"></dl>
+      <h2>Timeline</h2>
+      <ol id="timeline"></ol>
+    </div>
+  </section>
+</main>
+<script>
+'use strict';
+// All event text is untrusted (page text, model output): it is only ever set with textContent.
+const $ = (id) => document.getElementById(id);
+const OPEN = new Set(['queued', 'running', 'waiting_user']);
+const STATUS_WORDS = { queued: 'queued', running: 'running', waiting_user: 'waiting for person', done: 'done', failed: 'failed', stopped: 'stopped' };
+
+let tasks = new Map();
+let models = {};
+let endpoints = [];
+let picked = location.hash.slice(1) || null;
+let shownSeq = 0;
+let loadingTimeline = false;
+let heldEvents = [];
+let refreshTimer = null;
+const stopping = new Set();
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+
+function clock(ts) {
+  return new Date(ts).toLocaleTimeString([], { hour12: false });
+}
+
+function channelText(channel) {
+  if (!channel) return '';
+  const thread = channel.threadId === undefined ? '' : ' #' + channel.threadId;
+  return channel.kind + ' ' + channel.chatId + thread;
+}
+
+function statusBadge(status) {
+  return el('span', 'status s-' + status, STATUS_WORDS[status] || status);
+}
+
+function safeUrl(url) {
+  return typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null;
+}
+
+async function getJson(url, init) {
+  const res = await fetch(url, init);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || res.status + ' ' + res.statusText);
+  return body;
+}
+
+// ---------- state ----------
+
+async function loadState() {
+  const state = await getJson('/api/state');
+  tasks = new Map(state.tasks.map((task) => [task.id, task]));
+  models = state.models;
+  endpoints = state.endpoints;
+  renderTasks();
+  renderPicked();
+  renderModels();
+  return state.lastSeq;
+}
+
+function refreshSoon() {
+  if (refreshTimer) return;
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    loadState().catch((err) => console.error(err));
+  }, 120);
+}
+
+// ---------- task list ----------
+
+function renderTasks() {
+  const rows = $('task-rows');
+  const list = [...tasks.values()].sort((a, b) => (OPEN.has(b.status) - OPEN.has(a.status)) || (b.createdAt - a.createdAt));
+  $('no-tasks').hidden = list.length > 0;
+  rows.replaceChildren(...list.map((task) => {
+    const row = el('tr', task.id === picked ? 'picked' : '');
+    const name = el('td');
+    name.append(el('div', '', task.title), el('div', 'small', clock(task.createdAt)));
+    const status = el('td');
+    status.append(statusBadge(task.status));
+    row.append(name, status, el('td', 'num', task.steps), el('td', 'small', channelText(task.channel)));
+    row.addEventListener('click', () => pick(task.id));
+    return row;
+  }));
+}
+
+// ---------- picked task ----------
+
+function renderPicked() {
+  const task = picked ? tasks.get(picked) : undefined;
+  $('no-pick').hidden = Boolean(task);
+  $('picked').hidden = !task;
+  if (!task) return;
+  $('d-title').textContent = task.title;
+  $('d-status').replaceChildren(statusBadge(task.status));
+  const stop = $('d-stop');
+  stop.hidden = !OPEN.has(task.status);
+  stop.disabled = stopping.has(task.id);
+  stop.textContent = stopping.has(task.id) ? 'Stopping…' : 'Stop';
+  const live = $('d-live');
+  const liveUrl = safeUrl(task.liveViewUrl);
+  live.hidden = !liveUrl;
+  if (liveUrl) live.href = liveUrl;
+  const facts = [
+    ['Request', task.request],
+    ['Model', task.model.model + ' on ' + task.model.endpoint],
+    ['Channel', channelText(task.channel)],
+    ['Started', new Date(task.createdAt).toLocaleString()],
+    ['Steps', task.steps],
+  ];
+  if (task.pendingQuestion) facts.push(['Asking', task.pendingQuestion]);
+  if (task.answer) facts.push(['Answer', task.answer]);
+  if (task.error) facts.push(['Error', task.error]);
+  $('d-facts').replaceChildren(...facts.flatMap(([label, value]) => [el('dt', '', label), el('dd', '', value)]));
+}
+
+async function pick(id) {
+  picked = id;
+  history.replaceState(null, '', '#' + id);
+  renderTasks();
+  renderPicked();
+  await loadTimeline();
+}
+
+async function loadTimeline() {
+  const list = $('timeline');
+  list.replaceChildren();
+  shownSeq = 0;
+  if (!picked) return;
+  const id = picked;
+  loadingTimeline = true;
+  heldEvents = [];
+  try {
+    const events = await getJson('/api/events?taskId=' + encodeURIComponent(id));
+    if (id !== picked) return;
+    for (const event of events) addToTimeline(event);
+    for (const event of heldEvents) addToTimeline(event);
+  } catch (err) {
+    list.append(el('li', 'bad', 'Could not load the timeline: ' + err.message));
+  } finally {
+    loadingTimeline = false;
+    heldEvents = [];
+  }
+}
+
+function actionText(action) {
+  const parts = Object.entries(action)
+    .filter(([key]) => key !== 'tool')
+    .map(([key, value]) => (typeof value === 'string' ? value : key + '=' + JSON.stringify(value)));
+  const text = [action.tool, ...parts].join(' ');
+  return text.length > 200 ? text.slice(0, 199) + '…' : text;
+}
+
+function block(text) {
+  return el('pre', '', text);
+}
+
+/** [kind, headline, ...extra nodes] for one event. */
+function describe(event) {
+  switch (event.type) {
+    case 'task.created': return ['task', 'created with ' + event.model.model + ' on ' + event.model.endpoint, block(event.request)];
+    case 'task.thread': return ['task', 'thread #' + event.threadId + ' opened'];
+    case 'task.started': return ['task', 'started'];
+    case 'task.message': return ['person', 'said', block(event.text)];
+    case 'task.asked': return ['asked', 'asked the person', block(event.question)];
+    case 'task.stop_requested': return ['task', 'stop requested from ' + event.by];
+    case 'task.done': return ['answer', 'done', block(event.answer)];
+    case 'task.failed': return ['failed', 'failed', block(event.error)];
+    case 'task.stopped': return ['task', 'stopped'];
+    case 'browser.opened': {
+      const extra = [];
+      const url = safeUrl(event.liveViewUrl);
+      if (url) {
+        const link = el('a', '', 'live view');
+        link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        extra.push(link);
+      }
+      return ['browser', 'opened on ' + event.provider, ...extra];
+    }
+    case 'step.model': {
+      const head = '#' + event.step + ' ' + event.model.model + ' on ' + event.model.endpoint + ' · ' +
+        (event.ms / 1000).toFixed(1) + ' s · ' + event.usage.input.toLocaleString() + ' in / ' + event.usage.output.toLocaleString() + ' out';
+      const extra = [];
+      if (event.text) extra.push(block(event.text));
+      if (event.calls.length) {
+        const calls = el('ul', 'calls mono');
+        for (const call of event.calls) calls.append(el('li', '', call.name + ' ' + JSON.stringify(call.args)));
+        extra.push(calls);
+      }
+      return ['model', head, ...extra];
+    }
+    case 'step.action': {
+      const result = event.result;
+      const head = '#' + event.step + ' ' + actionText(event.action) + ' → ' + (result.ok ? 'ok' : result.errorClass) + ' · ' + event.record.effect;
+      const extra = [];
+      if (event.action.tool === 'run_js') extra.push(block(event.action.code));
+      if (result.ok && result.output) extra.push(block(result.output));
+      if (!result.ok) extra.push(el('div', 'bad', result.message));
+      return ['action', head, ...extra];
+    }
+    case 'anomaly': {
+      const head = '#' + event.step + ' ' + event.anomaly.type + ' (' + event.anomaly.severity + ') → ' + event.remedy.kind;
+      return ['anomaly', head, el('div', '', event.remedy.message), block(JSON.stringify(event.anomaly.evidence, null, 1))];
+    }
+    case 'channel.sent': return ['sent', 'message ' + event.messageId + ' to ' + channelText(event.channel)];
+    default: return ['task', event.type];
+  }
+}
+
+function addToTimeline(event) {
+  if (event.seq <= shownSeq) return;
+  shownSeq = event.seq;
+  const [kind, head, ...extra] = describe(event);
+  const item = el('li');
+  const body = el('div');
+  body.append(el('div', kind === 'action' || kind === 'model' ? 'mono' : '', head), ...extra);
+  item.append(el('span', 'when', clock(event.ts)), el('span', 'kind k-' + kind, kind), body);
+  const detail = $('detail');
+  const scroller = detail.scrollHeight > detail.clientHeight ? detail : document.scrollingElement;
+  const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 30;
+  $('timeline').append(item);
+  if (atBottom) scroller.scrollTop = scroller.scrollHeight;
+}
+
+$('d-stop').addEventListener('click', async () => {
+  const id = picked;
+  if (!id) return;
+  stopping.add(id);
+  renderPicked();
+  try {
+    await getJson('/api/tasks/' + encodeURIComponent(id) + '/stop', { method: 'POST' });
+  } catch (err) {
+    stopping.delete(id);
+    renderPicked();
+    alert('Could not stop: ' + err.message);
+  }
+});
+
+// ---------- models ----------
+
+const modelInputs = new Map();
+
+function renderModels() {
+  const box = $('models');
+  for (const [role, choice] of Object.entries(models)) {
+    let row = modelInputs.get(role);
+    if (!row) {
+      const endpoint = el('select');
+      const model = el('input');
+      model.placeholder = 'model id';
+      const save = el('button', '', 'Save');
+      const form = el('form', 'model-row');
+      form.append(el('label', 'kind', role), endpoint, model, save);
+      form.addEventListener('submit', (submit) => {
+        submit.preventDefault();
+        saveModel(role, endpoint.value, model.value);
+      });
+      box.append(form);
+      row = { endpoint, model, known: null };
+      modelInputs.set(role, row);
+    }
+    const names = endpoints.map((e) => e.name);
+    if (row.endpoint.options.length !== names.length || [...row.endpoint.options].some((o, i) => o.value !== names[i])) {
+      row.endpoint.replaceChildren(...names.map((name) => {
+        const option = el('option', '', name);
+        option.value = name;
+        return option;
+      }));
+    }
+    const key = choice.endpoint + ':' + choice.model;
+    if (row.known !== key && document.activeElement !== row.model) {
+      row.endpoint.value = choice.endpoint;
+      row.model.value = choice.model;
+      row.known = key;
+    }
+  }
+  $('endpoints').textContent = 'Endpoints: ' + (endpoints.map((e) => e.name + ' (' + e.kind + ')').join(', ') || 'none');
+}
+
+async function saveModel(role, endpoint, model) {
+  const msg = $('model-msg');
+  try {
+    const result = await getJson('/api/models', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ role, endpoint, model }),
+    });
+    msg.className = 'small';
+    msg.textContent = result.role + ' now uses ' + result.choice.model + ' on ' + result.choice.endpoint + '. Running tasks keep their model.';
+  } catch (err) {
+    msg.className = 'small bad';
+    msg.textContent = err.message;
+  }
+}
+
+// ---------- live updates ----------
+
+function onEvent(event) {
+  if (event.taskId !== undefined || event.type === 'settings.model') refreshSoon();
+  if (event.taskId === undefined || event.taskId !== picked) return;
+  if (loadingTimeline) heldEvents.push(event);
+  else addToTimeline(event);
+}
+
+async function start() {
+  const lastSeq = await loadState();
+  if (picked) await loadTimeline();
+  const source = new EventSource('/api/stream?afterSeq=' + lastSeq);
+  source.onopen = () => { $('conn').textContent = 'live'; $('conn').className = 'live'; };
+  source.onerror = () => { $('conn').textContent = 'reconnecting'; $('conn').className = ''; };
+  source.onmessage = (message) => {
+    try { onEvent(JSON.parse(message.data)); } catch (err) { console.error(err); }
+  };
+}
+
+start().catch((err) => {
+  $('conn').textContent = 'could not load: ' + err.message;
+  $('conn').className = 'bad';
+});
+</script>
+</body>
+</html>

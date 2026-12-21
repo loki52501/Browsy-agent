@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>How we build it</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&amp;family=Caveat:wght@600;700&amp;family=Permanent+Marker&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.b1{border:2.5px solid #2b2a28;border-radius:255px 15px 225px 15px/15px 225px 15px 255px}
+.b2{border:2.5px solid #2b2a28;border-radius:15px 225px 15px 255px/255px 15px 225px 15px}
+.b3{border:2px solid #2b2a28;border-radius:225px 18px 255px 12px/14px 255px 16px 225px}
+</style>
+</helmet>
+<div style="position: relative; width: 1440px; height: 860px; background: radial-gradient(#d6d2c8 1.2px, transparent 1.4px) 0 0 / 24px 24px, #fbfaf5; font-family: Kalam, 'Comic Sans MS', sans-serif; font-size: 17px; line-height: 22px; color: #2b2a28; overflow: hidden">
+<svg role="img" aria-label="From Big build machine to Get Chromium" width="67" height="8" viewBox="0 0 67 8" preserveAspectRatio="none" style="position: absolute; left: 272px; top: 201px; width: 67px; height: 8px; overflow: visible; fill: none; stroke: #2b2a28; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-1" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#2b2a28" stroke="none" style="stroke: none; fill: #2b2a28; fill: context-stroke"/></marker></defs><path d="M 0 4 L 63 4" marker-end="url(#dc-arrow-head-filled-1)"></path></svg>
+<svg role="img" aria-label="From Get Chromium to Add our layer" width="67" height="8" viewBox="0 0 67 8" preserveAspectRatio="none" style="position: absolute; left: 548px; top: 201px; width: 67px; height: 8px; overflow: visible; fill: none; stroke: #2b2a28; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-2" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#2b2a28" stroke="none" style="stroke: none; fill: #2b2a28; fill: context-stroke"/></marker></defs><path d="M 0 4 L 63 4" marker-end="url(#dc-arrow-head-filled-2)"></path></svg>
+<svg role="img" aria-label="From Add our layer to Build" width="67" height="8" viewBox="0 0 67 8" preserveAspectRatio="none" style="position: absolute; left: 824px; top: 201px; width: 67px; height: 8px; overflow: visible; fill: none; stroke: #2b2a28; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-3" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#2b2a28" stroke="none" style="stroke: none; fill: #2b2a28; fill: context-stroke"/></marker></defs><path d="M 0 4 L 63 4" marker-end="url(#dc-arrow-head-filled-3)"></path></svg>
+<svg role="img" aria-label="From Build to Ship" width="67" height="8" viewBox="0 0 67 8" preserveAspectRatio="none" style="position: absolute; left: 1100px; top: 201px; width: 67px; height: 8px; overflow: visible; fill: none; stroke: #2b2a28; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-4" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#2b2a28" stroke="none" style="stroke: none; fill: #2b2a28; fill: context-stroke"/></marker></defs><path d="M 0 4 L 63 4" marker-end="url(#dc-arrow-head-filled-4)"></path></svg>
+<svg role="img" aria-label="From Stage 0 to Stage 1" width="31" height="8" viewBox="0 0 31 8" preserveAspectRatio="none" style="position: absolute; left: 368px; top: 531px; width: 31px; height: 8px; overflow: visible; fill: none; stroke: #2b2a28; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-5" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#2b2a28" stroke="none" style="stroke: none; fill: #2b2a28; fill: context-stroke"/></marker></defs><path d="M 0 4 L 27 4" marker-end="url(#dc-arrow-head-filled-5)"></path></svg>
+<svg role="img" aria-label="From Stage 1 to Stage 2" width="31" height="8" viewBox="0 0 31 8" preserveAspectRatio="none" style="position: absolute; left: 704px; top: 531px; width: 31px; height: 8px; overflow: visible; fill: none; stroke: #2b2a28; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-6" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#2b2a28" stroke="none" style="stroke: none; fill: #2b2a28; fill: context-stroke"/></marker></defs><path d="M 0 4 L 27 4" marker-end="url(#dc-arrow-head-filled-6)"></path></svg>
+<svg role="img" aria-label="From Stage 2 to Stage 3" width="31" height="8" viewBox="0 0 31 8" preserveAspectRatio="none" style="position: absolute; left: 1040px; top: 531px; width: 31px; height: 8px; overflow: visible; fill: none; stroke: #2b2a28; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-7" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#2b2a28" stroke="none" style="stroke: none; fill: #2b2a28; fill: context-stroke"/></marker></defs><path d="M 0 4 L 27 4" marker-end="url(#dc-arrow-head-filled-7)"></path></svg>
+<div style="position: absolute; left: 64px; top: 40px; font: 400 40px/1.1 'Permanent Marker', cursive; transform: rotate(-0.6deg)">5. How we build it</div>
+<div class="b1" style="position: absolute; left: 64px; top: 130px; width: 208px; height: 150px; box-sizing: border-box; padding: 10px 12px; display: flex; align-items: flex-start; background: #e4ecfb; transform: rotate(-0.5deg)"><span><b style="font-size: 19px">Big build machine</b><br>Your cloud box: 32 cores, 64 GB memory, 200 GB disk.</span></div>
+<div class="b2" style="position: absolute; left: 340px; top: 130px; width: 208px; height: 150px; box-sizing: border-box; padding: 10px 12px; display: flex; align-items: flex-start; background: #ffffff; transform: rotate(0.4deg)"><span><b style="font-size: 19px">Get Chromium</b><br>About 30 GB to download. Needs 100 GB free.</span></div>
+<div class="b3" style="position: absolute; left: 616px; top: 130px; width: 208px; height: 150px; box-sizing: border-box; padding: 10px 12px; display: flex; align-items: flex-start; background: #fdf1dd; border-color: #b8650a; transform: rotate(-0.3deg)"><span><b style="font-size: 19px">Add our layer</b><br>The folder src/browsy/ plus a few small patches.</span></div>
+<div class="b1" style="position: absolute; left: 892px; top: 130px; width: 208px; height: 150px; box-sizing: border-box; padding: 10px 12px; display: flex; align-items: flex-start; background: #ffffff; transform: rotate(0.5deg)"><span><b style="font-size: 19px">Build</b><br>Hours the first time. Minutes after a small change.</span></div>
+<div class="b2" style="position: absolute; left: 1168px; top: 130px; width: 208px; height: 150px; box-sizing: border-box; padding: 10px 12px; display: flex; align-items: flex-start; background: #dff5e1; transform: rotate(-0.4deg)"><span><b style="font-size: 19px">Ship</b><br>Installer and auto-update, then it runs on your PC.</span></div>
+<div class="b3" style="position: absolute; left: 340px; top: 304px; width: 760px; height: 64px; box-sizing: border-box; padding: 8px 14px; display: flex; align-items: center; border-style: dashed; background: #ffffff; transform: rotate(0.2deg)">Chromium ships a new version every 2 weeks. We follow its 8-week line and pull its security fixes every week.</div>
+<div class="b3" style="position: absolute; left: 64px; top: 440px; width: 304px; height: 190px; box-sizing: border-box; padding: 12px 14px; display: flex; align-items: flex-start; background: #ffffff; transform: rotate(0.4deg)"><span><b style="font-size: 19px">Stage 0: it builds</b><br>A plain Chromium with our name and icon. Proves the machine, the build and the installer.</span></div>
+<div class="b1" style="position: absolute; left: 400px; top: 440px; width: 304px; height: 190px; box-sizing: border-box; padding: 12px 14px; display: flex; align-items: flex-start; background: #e4ecfb; transform: rotate(-0.4deg)"><span><b style="font-size: 19px">Stage 1: the browser</b><br>Layout switch, tab groups, spaces, the sidebar, split view. No AI yet.</span></div>
+<div class="b2" style="position: absolute; left: 736px; top: 440px; width: 304px; height: 190px; box-sizing: border-box; padding: 12px 14px; display: flex; align-items: flex-start; background: #f0e3ff; transform: rotate(0.3deg)"><span><b style="font-size: 19px">Stage 2: our services</b><br>Memory, tasks and the chat panel, wired up with no model behind them yet.</span></div>
+<div class="b3" style="position: absolute; left: 1072px; top: 440px; width: 304px; height: 190px; box-sizing: border-box; padding: 12px 14px; display: flex; align-items: flex-start; background: #fdf1dd; border-color: #b8650a; transform: rotate(-0.5deg)"><span><b style="font-size: 19px">Stage 3: the AI</b><br>Models, the agent (act, observe, reason, reinforce) and the monitor.</span></div>
+<div style="position: absolute; left: 64px; top: 398px; font-size: 21px; line-height: 26px; font-weight: 700; color: #1f4e9c">In this order</div>
+<div style="position: absolute; left: 64px; top: 668px; width: 400px; box-sizing: border-box; padding: 12px 16px; background: #fff3a8; box-shadow: 3px 4px 0 rgba(43, 42, 40, 0.15); font: 700 23px/1.18 Caveat, cursive; transform: rotate(-1.2deg)">This is weeks of work, not one day. Getting the first build running takes a day or two by itself.</div>
+<div style="position: absolute; left: 520px; top: 672px; width: 400px; font: 700 24px/1.15 Caveat, cursive; color: #b3261e; transform: rotate(0.8deg)">A fork gets no Google sync or sign-in. Safe Browsing and location need keys of our own.</div>
+<div style="position: absolute; left: 976px; top: 672px; width: 400px; font: 700 24px/1.15 Caveat, cursive; color: #b3261e; transform: rotate(-0.8deg)">Protected video and some codecs need licences. To check before we promise them.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":860}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

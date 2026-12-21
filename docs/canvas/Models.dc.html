@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Two model endpoints</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&amp;family=Caveat:wght@600;700&amp;family=Permanent+Marker&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.b1{border:2.5px solid #2b2a28;border-radius:255px 15px 225px 15px/15px 225px 15px 255px}
+.b2{border:2.5px solid #2b2a28;border-radius:15px 225px 15px 255px/255px 15px 225px 15px}
+.b3{border:2px solid #2b2a28;border-radius:225px 18px 255px 12px/14px 255px 16px 225px}
+.n{flex:none;display:inline-flex;width:26px;height:26px;align-items:center;justify-content:center;border:2.5px solid #1f4e9c;border-radius:50% 44% 54% 46%;color:#1f4e9c;font:700 16px Kalam,sans-serif;background:#ffffff}
+button{font:inherit;color:inherit;cursor:default}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; padding: 34px 40px; display: flex; flex-direction: column; gap: 14px; background: radial-gradient(#d6d2c8 1.2px, transparent 1.4px) 0 0 / 24px 24px, #fbfaf5; font-family: Kalam, 'Comic Sans MS', sans-serif; color: #2b2a28; overflow: hidden">
+<div style="display: flex; align-items: baseline; justify-content: space-between; gap: 24px">
+<h1 style="margin: 0; font: 400 40px/1.1 'Permanent Marker', cursive; transform: rotate(-0.7deg)">11. Two model endpoints</h1>
+<div style="font: 700 27px/1 Caveat, cursive; color: #b3261e; transform: rotate(1.4deg)">swap the model without touching the agent</div>
+</div>
+<div style="flex: 1; min-height: 0; display: flex; gap: 26px">
+<div class="b1" style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; box-sizing: border-box; background: #ffffff; transform: rotate(-0.3deg); font-size: 16px; line-height: 1.25">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><b style="font-size: 20px">Models</b><span style="color: #6b6862">a tab in the monitoring panel</span></div>
+<div style="display: flex; gap: 14px">
+<div class="b3" style="flex: 1; padding: 10px 12px; background: #fdf1dd; border-color: #b8650a"><b style="font-size: 18px">Anthropic kind</b><br>Speaks the Messages API.<br>Address and key: saved.<br>For Claude models.</div>
+<div class="b2" style="flex: 1; padding: 10px 12px; background: #e4ecfb; border-color: #1f4e9c"><b style="font-size: 18px">OpenAI kind</b><br>Speaks chat completions.<br>Address and key: saved.<br>For OpenAI, or any provider that speaks the same way.</div>
+</div>
+<b style="font-size: 18px; margin-top: 4px">Who uses which model</b>
+<div style="display: flex; flex-direction: column; gap: 7px">
+<div class="b3" style="display: flex; align-items: center; gap: 10px; padding: 5px 12px"><b style="width: 190px; flex: none">Lead agent</b><span style="width: 140px; flex: none; color: #8a4b06">Anthropic kind</span><span style="flex: 1">claude-opus-5-5</span><button type="button" class="b2" style="padding: 1px 12px; background: #ffffff">change</button></div>
+<div class="b2" style="display: flex; align-items: center; gap: 10px; padding: 5px 12px"><b style="width: 190px; flex: none">Workers</b><span style="width: 140px; flex: none; color: #8a4b06">Anthropic kind</span><span style="flex: 1">claude-sonnet-5-5</span><button type="button" class="b3" style="padding: 1px 12px; background: #ffffff">change</button></div>
+<div class="b3" style="display: flex; align-items: center; gap: 10px; padding: 5px 12px"><b style="width: 190px; flex: none">Checker</b><span style="width: 140px; flex: none; color: #1f4e9c">OpenAI kind</span><span style="flex: 1">a model you name</span><button type="button" class="b2" style="padding: 1px 12px; background: #ffffff">change</button></div>
+<div class="b2" style="display: flex; align-items: center; gap: 10px; padding: 5px 12px"><b style="width: 190px; flex: none">Lesson writer</b><span style="width: 140px; flex: none; color: #8a4b06">Anthropic kind</span><span style="flex: 1">claude-haiku-5-5</span><button type="button" class="b3" style="padding: 1px 12px; background: #ffffff">change</button></div>
+<div class="b3" style="display: flex; align-items: center; gap: 10px; padding: 5px 12px"><b style="width: 190px; flex: none">Voice on the phone</b><span style="width: 140px; flex: none; color: #1f4e9c">OpenAI kind</span><span style="flex: 1">set in Vapi, or pointed at our own address</span><button type="button" class="b2" style="padding: 1px 12px; background: #ffffff">change</button></div>
+<div class="b2" style="display: flex; align-items: center; gap: 10px; padding: 5px 12px; background: #f0e3ff; border-color: #6a3d9a"><b style="width: 190px; flex: none">Quick judgments</b><span style="width: 140px; flex: none; color: #6a3d9a">TypeSafe</span><span style="flex: 1">Jev. Not one of the two kinds.</span></div>
+</div>
+<div style="flex: 1"></div>
+<div style="color: #6b6862">A change applies to the next task. A task that is running keeps the model it started with.</div>
+</div>
+<div style="width: 420px; flex: none; display: flex; flex-direction: column; gap: 9px; font-size: 17px; line-height: 1.2">
+<b style="font-size: 21px; color: #1f4e9c">How it works</b>
+<div style="display: flex; gap: 9px"><span class="n">1</span><span><b>A model router</b> sits between the agent and the two endpoints. The agent asks for "the lead model"; the router knows which endpoint and model that is today.</span></div>
+<div style="display: flex; gap: 9px"><span class="n">2</span><span><b>Change it</b> in the panel, or in Telegram with a command such as <b>/model lead</b> and the model's name.</span></div>
+<div style="display: flex; gap: 9px"><span class="n">3</span><span><b>The two kinds differ in small ways:</b> how tools, caching and thinking are written. The router hides that from the agent.</span></div>
+<div style="display: flex; gap: 9px"><span class="n">4</span><span><b>The monitor shows cost and success per model,</b> so a swap can be judged on numbers.</span></div>
+<div style="margin-top: 6px; padding: 12px 15px; background: #fff3a8; box-shadow: 3px 4px 0 rgba(43, 42, 40, 0.15); font: 700 22px/1.17 Caveat, cursive; transform: rotate(1.2deg)">Vapi can use an OpenAI-kind address as its model. Point it at ours and the phone voice knows your tasks too.</div>
+<div style="font: 700 23px/1.15 Caveat, cursive; color: #b3261e; transform: rotate(-0.8deg)">No swap in the middle of a task: the new model would not have the old one's working notes.</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

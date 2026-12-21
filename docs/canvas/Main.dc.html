@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Browser look with tabs down the side</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&amp;family=Caveat:wght@600;700&amp;family=Permanent+Marker&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.b1{border:2.5px solid #2b2a28;border-radius:255px 15px 225px 15px/15px 225px 15px 255px}
+.b2{border:2.5px solid #2b2a28;border-radius:15px 225px 15px 255px/255px 15px 225px 15px}
+.b3{border:2px solid #2b2a28;border-radius:225px 18px 255px 12px/14px 255px 16px 225px}
+.n{flex:none;display:inline-flex;width:28px;height:28px;align-items:center;justify-content:center;border:2.5px solid #b3261e;border-radius:50% 44% 54% 46%;color:#b3261e;font:700 17px Kalam,sans-serif;background:#ffffff}
+.ln{height:0;border-top:2.5px solid #a9a59b;border-radius:50%}
+button{font:inherit;color:inherit;cursor:default}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; padding: 34px 40px; display: flex; flex-direction: column; gap: 14px; background: radial-gradient(#d6d2c8 1.2px, transparent 1.4px) 0 0 / 24px 24px, #fbfaf5; font-family: Kalam, 'Comic Sans MS', sans-serif; color: #2b2a28; overflow: hidden">
+<div style="display: flex; align-items: baseline; justify-content: space-between; gap: 24px">
+<h1 style="margin: 0; font: 400 40px/1.1 'Permanent Marker', cursive; transform: rotate(-1deg)">1. How it looks: tabs down the side</h1>
+<div style="font: 700 27px/1 Caveat, cursive; color: #b3261e; transform: rotate(1.5deg)">one setting flips it to tabs on top (board 2)</div>
+</div>
+<div style="flex: 1; min-height: 0; display: flex; gap: 30px">
+<div class="b1" style="flex: 1; min-width: 0; display: flex; background: #ffffff; transform: rotate(-0.3deg); overflow: hidden">
+<div style="width: 248px; flex: none; box-sizing: border-box; padding: 14px 12px; border-right: 2.5px solid #2b2a28; display: flex; flex-direction: column; gap: 9px; background: #f6f4ee">
+<div class="b3" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 10px; font-size: 19px; background: #ffffff"><b>Work ▾</b><span class="n">1</span></div>
+<div style="display: flex; align-items: center; gap: 7px">
+<div class="b2" style="width: 32px; height: 32px; background: #ffffff"></div>
+<div class="b3" style="width: 32px; height: 32px; background: #ffffff"></div>
+<div class="b2" style="width: 32px; height: 32px; background: #e4ecfb"></div>
+<div class="b3" style="width: 32px; height: 32px; background: #ffffff"></div>
+<span class="n" style="margin-left: auto">2</span>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; margin-top: 4px; padding: 0 4px 2px; font-size: 18px; font-weight: 700; color: #1f4e9c; border-bottom: 3px solid #1f4e9c; border-radius: 0 0 60% 8%"><span>▾ Research</span><span class="n">3</span></div>
+<div class="b3" style="margin-left: 12px; padding: 4px 10px; font-size: 17px; border-color: #1f4e9c; background: #e4ecfb">Chromium docs</div>
+<div class="b2" style="margin-left: 12px; padding: 4px 10px; font-size: 17px; border-color: #1f4e9c; background: #ffffff">Tab groups notes</div>
+<div class="b3" style="margin-left: 12px; padding: 4px 10px; font-size: 17px; border-color: #1f4e9c; background: #ffffff">Vertical tabs demo</div>
+<div style="display: flex; align-items: center; justify-content: space-between; margin-top: 4px; padding: 0 4px 2px; font-size: 18px; font-weight: 700; color: #2e7d4f; border-bottom: 3px solid #2e7d4f; border-radius: 0 0 8% 60%"><span>▸ Shopping</span><span>4 tabs</span></div>
+<div class="b3" style="padding: 4px 10px; font-size: 17px; background: #ffffff">Mail</div>
+<div class="b2" style="padding: 4px 10px; font-size: 17px; background: #ffffff">Calendar</div>
+<div class="b3" style="padding: 4px 10px; font-size: 17px; border-style: dashed; color: #6b6862">+ new tab</div>
+<div style="flex: 1"></div>
+<div class="b2" style="padding: 8px 10px; border-style: dashed; border-color: #b8650a; background: #fdf1dd; display: flex; flex-direction: column; gap: 5px">
+<div style="display: flex; justify-content: space-between; align-items: center; font-size: 17px; font-weight: 700; color: #8a4b06"><span>Agent tabs</span><span class="n">4</span></div>
+<div class="b3" style="padding: 3px 9px; font-size: 16px; border-color: #b8650a; background: #ffffff">agent working here</div>
+</div>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<div style="display: flex; align-items: center; gap: 9px; padding: 10px 14px; border-bottom: 2.5px solid #2b2a28">
+<button type="button" class="b2" aria-label="Back" style="width: 32px; height: 32px; flex: none; padding: 0; background: #ffffff; font-size: 19px">‹</button>
+<button type="button" class="b3" aria-label="Forward" style="width: 32px; height: 32px; flex: none; padding: 0; background: #ffffff; font-size: 19px">›</button>
+<button type="button" class="b2" aria-label="Reload" style="width: 32px; height: 32px; flex: none; padding: 0; background: #ffffff; font-size: 17px">↻</button>
+<div class="b1" style="flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 14px; font-size: 18px; color: #6b6862"><span>search, address or command</span><span class="n">5</span></div>
+<button type="button" class="b3" style="padding: 3px 10px; background: #ffffff; font-size: 17px">split</button>
+<button type="button" class="b2" style="padding: 3px 12px; background: #ffe45c; font-size: 17px; font-weight: 700">Ask</button>
+</div>
+<div style="flex: 1; min-height: 0; display: flex">
+<div class="b3" style="flex: 1; min-width: 0; margin: 16px; position: relative; display: flex; flex-direction: column; gap: 14px; padding: 24px; box-sizing: border-box">
+<svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M2 3 L98 97 M97 4 L3 96" stroke="#d3cfc4" stroke-width="0.5" fill="none"></path></svg>
+<div class="ln" style="width: 46%; border-top-width: 9px; transform: rotate(-0.6deg)"></div>
+<div class="ln" style="width: 82%; transform: rotate(0.4deg)"></div>
+<div class="ln" style="width: 74%; transform: rotate(-0.3deg)"></div>
+<div class="ln" style="width: 58%; transform: rotate(0.2deg)"></div>
+<div class="b2" style="margin: auto; position: relative; padding: 4px 18px; background: #ffffff; font-size: 24px; transform: rotate(-2deg)">the web page</div>
+</div>
+<div style="width: 236px; flex: none; box-sizing: border-box; padding: 12px; border-left: 2.5px dashed #2b2a28; display: flex; flex-direction: column; gap: 9px">
+<div style="display: flex; justify-content: space-between; align-items: center; font-size: 19px; font-weight: 700"><span>Side panel</span><span class="n">6</span></div>
+<div class="b3" style="padding: 4px 10px; font-size: 17px">bookmarks</div>
+<div class="b2" style="padding: 4px 10px; font-size: 17px">history</div>
+<div class="b3" style="padding: 4px 10px; font-size: 17px">reading list</div>
+<div style="flex: 1"></div>
+<div class="b2" style="padding: 10px; border-style: dashed; border-color: #b8650a; background: #fdf1dd; display: flex; flex-direction: column; gap: 7px; font-size: 16px; color: #8a4b06">
+<b>chat, later</b>
+<div class="b3" style="align-self: flex-end; padding: 3px 9px; background: #ffffff; border-color: #b8650a">find the cheapest one</div>
+<div class="b3" style="align-self: flex-start; padding: 3px 9px; background: #ffffff; border-color: #b8650a">on it</div>
+<div class="b1" style="padding: 4px 10px; background: #ffffff; border-color: #b8650a">type or speak</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div style="width: 330px; flex: none; display: flex; flex-direction: column; gap: 12px; font-size: 19px; line-height: 1.22">
+<div style="display: flex; gap: 10px"><span class="n">1</span><span><b>Spaces.</b> Work, Personal and so on. Each keeps its own tabs and groups.</span></div>
+<div style="display: flex; gap: 10px"><span class="n">2</span><span><b>Pinned tabs.</b> Small, always at the top.</span></div>
+<div style="display: flex; gap: 10px"><span class="n">3</span><span><b>Tab groups.</b> Name, colour, collapse, save and reopen.</span></div>
+<div style="display: flex; gap: 10px"><span class="n">4</span><span><b>Agent tabs.</b> The agent works here while your tab stays in front. Comes with the AI stage.</span></div>
+<div style="display: flex; gap: 10px"><span class="n">5</span><span><b>One bar</b> for addresses, search and commands.</span></div>
+<div style="display: flex; gap: 10px"><span class="n">6</span><span><b>Side panel.</b> Bookmarks, history and reading list now. Chat later.</span></div>
+<div style="margin-top: 8px; padding: 14px 16px; background: #fff3a8; box-shadow: 3px 4px 0 rgba(43, 42, 40, 0.15); font: 700 24px/1.18 Caveat, cursive; transform: rotate(1.6deg)">Chromium already has tab groups, vertical tabs, split view and a side panel. We switch them on, restyle them, and add spaces and this sidebar.</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

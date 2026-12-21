@@ -1,0 +1,17 @@
+{
+  "name": "browsy",
+  "version": "0.1.0",
+  "description": "A self-correcting browser agent reached by Telegram or phone, watched through a monitoring panel.",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "start": "node src/main.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0"
+  }
+}

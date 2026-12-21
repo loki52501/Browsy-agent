@@ -1,0 +1,321 @@
+// Turns chat messages into task events and task events into chat messages.
+import { randomUUID } from 'node:crypto';
+import { ROLES } from './contracts.ts';
+import type {
+  Channel,
+  ChannelRef,
+  Event,
+  EventStore,
+  Inbound,
+  Judge,
+  ModelRouter,
+  Resolution,
+  State,
+  Task,
+  TaskControl,
+  TaskId,
+  TaskStatus,
+} from './contracts.ts';
+import { direct, openTasks, resolve } from './resolver.ts';
+import { isOpen, modelChange } from './state.ts';
+
+export type Gateway = {
+  handle(inbound: Inbound): Promise<void>;
+  run(signal: AbortSignal): Promise<void>;
+  dispose(): void;
+};
+
+const HELP = [
+  'Send me a task in plain words and I will do it in a browser.',
+  'Reply to any message about a task to add to it or answer it.',
+  '/tasks  list open tasks',
+  '/stop  stop a task (reply to one of its messages, or /stop <number>)',
+  '/models  show the models in use',
+  '/model <role> <model>  change a role\'s model; <endpoint>:<model> changes both',
+].join('\n');
+
+const STATUS_WORDS: Record<TaskStatus, string> = {
+  queued: 'queued',
+  running: 'running',
+  waiting_user: 'waiting for you',
+  done: 'done',
+  failed: 'failed',
+  stopped: 'stopped',
+};
+
+/** The text sent to the person for an event, or undefined when the event says nothing to them. */
+function outboundText(event: Event, task: Task): string | undefined {
+  switch (event.type) {
+    case 'task.created':
+      return 'New task. Reply to this message to add to it, or send /stop to stop it.';
+    case 'task.asked':
+      return task.channel.threadId === undefined ? `${event.question}\n(Reply to this message to answer.)` : event.question;
+    case 'task.done':
+      return event.answer;
+    case 'task.failed':
+      return `Could not finish: ${event.error}`;
+    case 'task.stopped':
+      return 'Stopped.';
+    case 'anomaly':
+      return event.anomaly.severity === 'high' && event.remedy.kind === 'ask_user' ? event.remedy.message : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/** The task a person means by its number in a list or by naming its title. */
+function findTask(text: string, tasks: Task[]): Task | undefined {
+  const said = text.trim().toLowerCase().replace(/[.)]$/, '');
+  if (/^\d+$/.test(said)) return tasks[Number(said) - 1];
+  return tasks
+    .filter((task) => said.includes(task.title.toLowerCase()))
+    .sort((a, b) => b.title.length - a.title.length)[0];
+}
+
+function numbered(tasks: Task[]): string[] {
+  return tasks.map((task, i) => `${i + 1}. ${task.title}`);
+}
+
+function quote(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  return flat.length > 60 ? `${flat.slice(0, 59)}…` : flat;
+}
+
+function titleFrom(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().slice(0, 64);
+}
+
+export function createGateway(deps: {
+  store: EventStore;
+  channel: Channel;
+  control: TaskControl;
+  judge?: Judge;
+  router: Pick<ModelRouter, 'endpoints'>;
+  newId?: () => TaskId;
+}): Gateway {
+  const { store, channel, control, judge, router } = deps;
+  const newId = deps.newId ?? (() => randomUUID() as TaskId);
+  /** Chats where the "which task" pick was already asked a second time. */
+  const reasked = new Set<number>();
+  /** The person's message that a new task's acknowledgment replies to. */
+  const ackReplyTo = new Map<TaskId, number>();
+  /** Sends run one after another so the person reads them in event order. */
+  let outbox = Promise.resolve();
+
+  const unsubscribe = store.subscribe((event) => {
+    if (!('taskId' in event)) return;
+    const task = store.state().tasks.get(event.taskId);
+    if (!task) return;
+    const body = outboundText(event, task);
+    if (body === undefined) return;
+    const to = task.channel;
+    const text = `${task.title}\n${body}`;
+    const replyTo = event.type === 'task.created' ? ackReplyTo.get(task.id) : undefined;
+    ackReplyTo.delete(task.id);
+    outbox = outbox.then(async () => {
+      try {
+        const { messageId } = await channel.send(to, text, replyTo === undefined ? undefined : { replyTo });
+        store.append({ type: 'channel.sent', taskId: task.id, channel: to, messageId });
+      } catch (err) {
+        console.error(`Could not send the ${event.type} message for task ${task.id}:`, err);
+      }
+    });
+  });
+
+  async function reply(inbound: Inbound, text: string): Promise<void> {
+    await channel.send(inbound.channel, text, { replyTo: inbound.messageId });
+  }
+
+  async function handle(inbound: Inbound): Promise<void> {
+    const text = inbound.text.trim();
+    if (!text) return;
+    if (text.startsWith('/')) return command(inbound, text);
+    const state = store.state();
+    const pending = state.clarify.get(inbound.channel.chatId);
+    if (pending && direct(inbound, state) === undefined) return pick(inbound, pending);
+    return route(inbound, text, await resolve(inbound, state, judge));
+  }
+
+  async function route(inbound: Inbound, text: string, to: Resolution): Promise<void> {
+    if (to.kind === 'ask') return askWhich(inbound, text, to.candidates);
+    if (to.kind === 'new') {
+      for (const request of await splitTasks(text)) await createTask(inbound, request);
+      return;
+    }
+    const task = store.state().tasks.get(to.taskId);
+    if (task && isOpen(task)) {
+      store.append({ type: 'task.message', taskId: task.id, text });
+      control.deliver(task.id, text);
+      return;
+    }
+    await reply(
+      inbound,
+      `${task?.title ?? 'That task'}\nThis task has finished, so I did not pass that on. Send it as a new message in the main chat to start a new task.`,
+    );
+  }
+
+  async function createTask(inbound: Inbound, request: string): Promise<void> {
+    const title = await nameTask(request);
+    const taskId = newId();
+    const { kind, chatId } = inbound.channel;
+    const chat: ChannelRef = { kind, chatId };
+    ackReplyTo.set(taskId, inbound.messageId);
+    store.append({ type: 'task.created', taskId, title, request, channel: chat, model: { ...store.state().models.lead } });
+    const threadId = await channel.openThread(chatId, title).catch((err: unknown) => {
+      console.error(`Could not open a thread for task ${taskId}:`, err);
+      return undefined;
+    });
+    if (threadId !== undefined) store.append({ type: 'task.thread', taskId, threadId });
+    control.start(taskId);
+  }
+
+  async function splitTasks(text: string): Promise<string[]> {
+    if (!judge) return [text];
+    try {
+      const parts = await judge.splitTasks(text);
+      return parts.length > 0 ? parts : [text];
+    } catch (err) {
+      console.error('The judge could not split a message; treating it as one task:', err);
+      return [text];
+    }
+  }
+
+  async function nameTask(request: string): Promise<string> {
+    const fallback = titleFrom(request.split(/\s+/).slice(0, 4).join(' '));
+    if (!judge) return fallback;
+    try {
+      return titleFrom(await judge.nameTask(request)) || fallback;
+    } catch (err) {
+      console.error('The judge could not name a task; using its first words:', err);
+      return fallback;
+    }
+  }
+
+  function question(text: string, candidates: TaskId[]): string {
+    const tasks = candidatesOf(store.state(), candidates);
+    return [
+      `Which task is this for? "${quote(text)}"`,
+      ...numbered(tasks),
+      `${tasks.length + 1}. a new task`,
+      'Answer with a number.',
+    ].join('\n');
+  }
+
+  async function askWhich(inbound: Inbound, text: string, candidates: TaskId[]): Promise<void> {
+    const { chatId } = inbound.channel;
+    store.append({ type: 'clarify.asked', chatId, text, candidates });
+    reasked.delete(chatId);
+    await reply(inbound, question(text, candidates));
+  }
+
+  async function pick(inbound: Inbound, pending: { text: string; candidates: TaskId[] }): Promise<void> {
+    const { chatId } = inbound.channel;
+    const tasks = candidatesOf(store.state(), pending.candidates);
+    const said = inbound.text.trim().toLowerCase();
+    const chosen = findTask(said, tasks);
+    const isNew = !chosen && (said.replace(/[.)]$/, '') === String(tasks.length + 1) || said.includes('new task'));
+    if (!chosen && !isNew) {
+      if (!reasked.has(chatId)) {
+        reasked.add(chatId);
+        return reply(inbound, `I did not catch that.\n${question(pending.text, pending.candidates)}`);
+      }
+      reasked.delete(chatId);
+      store.append({ type: 'clarify.resolved', chatId });
+      return reply(
+        inbound,
+        `I still could not tell which task that was for, so I set it aside: "${quote(pending.text)}". Reply to a task's message to send it there.`,
+      );
+    }
+    reasked.delete(chatId);
+    store.append({ type: 'clarify.resolved', chatId });
+    return route(inbound, pending.text, chosen ? { kind: 'existing', taskId: chosen.id } : { kind: 'new' });
+  }
+
+  // ---------- commands ----------
+
+  type Command = (inbound: Inbound, args: string[]) => Promise<void>;
+
+  const showHelp: Command = (inbound) => reply(inbound, HELP);
+
+  const listTasks: Command = (inbound) => {
+    const open = openTasks(store.state(), inbound.channel.chatId);
+    if (open.length === 0) return reply(inbound, 'No open tasks.');
+    const lines = open.map((task, i) => `${i + 1}. ${task.title} (${STATUS_WORDS[task.status]}, ${task.steps} steps)`);
+    return reply(inbound, ['Open tasks:', ...lines].join('\n'));
+  };
+
+  const stopTask: Command = async (inbound, args) => {
+    const state = store.state();
+    const open = openTasks(state, inbound.channel.chatId);
+    const targetId =
+      args.length > 0
+        ? findTask(args.join(' '), open)?.id
+        : direct(inbound, state) ?? (open.length === 1 ? open[0]?.id : undefined);
+    const task = targetId === undefined ? undefined : state.tasks.get(targetId);
+    if (!task) {
+      if (open.length === 0) return reply(inbound, 'No open tasks to stop.');
+      return reply(inbound, ['Which task should I stop? Send /stop with its number.', ...numbered(open)].join('\n'));
+    }
+    if (!isOpen(task)) return reply(inbound, `${task.title}\nThis task has already finished.`);
+    store.append({ type: 'task.stop_requested', taskId: task.id, by: 'telegram' });
+    control.stop(task.id);
+  };
+
+  const showModels: Command = (inbound) => {
+    const { models } = store.state();
+    const lines = ROLES.map((role) => `${role}: ${models[role].model} on ${models[role].endpoint}`);
+    const endpoints = router.endpoints().map((e) => `${e.name} (${e.kind})`);
+    return reply(inbound, [...lines, `Endpoints: ${endpoints.join(', ') || 'none'}`].join('\n'));
+  };
+
+  const setModel: Command = async (inbound, args) => {
+    const [role, spec] = args;
+    if (role === undefined || spec === undefined) {
+      return reply(inbound, `Usage: /model <role> <model> or /model <role> <endpoint>:<model>. Roles: ${ROLES.join(', ')}.`);
+    }
+    const colon = spec.indexOf(':');
+    const input = colon < 0 ? { role, model: spec } : { role, endpoint: spec.slice(0, colon), model: spec.slice(colon + 1) };
+    const change = modelChange(store.state(), router.endpoints().map((e) => e.name), input);
+    if (!change.ok) return reply(inbound, change.error);
+    store.append({ type: 'settings.model', role: change.role, choice: change.choice });
+    return reply(
+      inbound,
+      `${change.role} now uses ${change.choice.model} on ${change.choice.endpoint}. Tasks already running keep their model.`,
+    );
+  };
+
+  const COMMANDS = new Map<string, Command>([
+    ['start', showHelp],
+    ['help', showHelp],
+    ['tasks', listTasks],
+    ['stop', stopTask],
+    ['models', showModels],
+    ['model', setModel],
+  ]);
+
+  async function command(inbound: Inbound, text: string): Promise<void> {
+    const [head = '', ...args] = text.split(/\s+/);
+    const name = (head.slice(1).split('@')[0] ?? '').toLowerCase();
+    const run = COMMANDS.get(name);
+    if (!run) return reply(inbound, `Unknown command /${name}.\n${HELP}`);
+    return run(inbound, args);
+  }
+
+  return {
+    handle,
+    run(signal) {
+      return channel.run(async (inbound) => {
+        try {
+          await handle(inbound);
+        } catch (err) {
+          console.error(`Could not handle message ${inbound.messageId} in chat ${inbound.channel.chatId}:`, err);
+        }
+      }, signal);
+    },
+    dispose: unsubscribe,
+  };
+}
+
+function candidatesOf(state: State, ids: TaskId[]): Task[] {
+  return ids.map((id) => state.tasks.get(id)).filter((task) => task !== undefined);
+}

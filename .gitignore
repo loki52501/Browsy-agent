@@ -1,0 +1,16 @@
+node_modules/
+data/
+.env
+.remember/
+*.log
+.claude/hooks/.turn-start
+
+# Outputs of exploration runs: logs, replay videos, screenshots, downloaded docs
+explore/**/out/
+explore/**/raw/
+explore/**/.venv/
+explore/**/node_modules/
+explore/**/__pycache__/
+*.mp4
+explore/traceroot/ref/
+explore/traceroot/sdk-src/

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Browser look with tabs on top and split view</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&amp;family=Caveat:wght@600;700&amp;family=Permanent+Marker&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.b1{border:2.5px solid #2b2a28;border-radius:255px 15px 225px 15px/15px 225px 15px 255px}
+.b2{border:2.5px solid #2b2a28;border-radius:15px 225px 15px 255px/255px 15px 225px 15px}
+.b3{border:2px solid #2b2a28;border-radius:225px 18px 255px 12px/14px 255px 16px 225px}
+.n{flex:none;display:inline-flex;width:28px;height:28px;align-items:center;justify-content:center;border:2.5px solid #b3261e;border-radius:50% 44% 54% 46%;color:#b3261e;font:700 17px Kalam,sans-serif;background:#ffffff}
+.ln{height:0;border-top:2.5px solid #a9a59b;border-radius:50%}
+button{font:inherit;color:inherit;cursor:default}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; padding: 34px 40px; display: flex; flex-direction: column; gap: 14px; background: radial-gradient(#d6d2c8 1.2px, transparent 1.4px) 0 0 / 24px 24px, #fbfaf5; font-family: Kalam, 'Comic Sans MS', sans-serif; color: #2b2a28; overflow: hidden">
+<div style="display: flex; align-items: baseline; justify-content: space-between; gap: 24px">
+<h1 style="margin: 0; font: 400 40px/1.1 'Permanent Marker', cursive; transform: rotate(0.8deg)">2. Same browser, tabs on top</h1>
+<div style="font: 700 27px/1 Caveat, cursive; color: #b3261e; transform: rotate(-1.5deg)">and two pages side by side</div>
+</div>
+<div style="flex: 1; min-height: 0; display: flex; gap: 30px">
+<div class="b2" style="flex: 1; min-width: 0; display: flex; flex-direction: column; background: #ffffff; transform: rotate(0.3deg); overflow: hidden">
+<div style="display: flex; align-items: flex-end; gap: 8px; padding: 12px 14px 0; background: #f6f4ee; border-bottom: 2.5px solid #2b2a28">
+<div class="b2" style="width: 30px; height: 30px; margin-bottom: 6px; background: #ffffff"></div>
+<div class="b3" style="width: 30px; height: 30px; margin-bottom: 6px; background: #ffffff"></div>
+<div style="display: flex; align-items: center; gap: 6px; padding: 0 4px 5px; border-bottom: 4px solid #1f4e9c; border-radius: 0 0 30% 6%">
+<span style="padding: 1px 10px; background: #1f4e9c; color: #ffffff; font-size: 15px; font-weight: 700; border-radius: 12px 9px 12px 8px">Research</span>
+<div class="b3" style="padding: 3px 12px; font-size: 16px; border-color: #1f4e9c; background: #e4ecfb">Chromium docs</div>
+<div class="b2" style="padding: 3px 12px; font-size: 16px; border-color: #1f4e9c; background: #e4ecfb">Tab groups</div>
+<div class="b3" style="padding: 3px 12px; font-size: 16px; border-color: #1f4e9c; background: #ffffff">Demo</div>
+<span class="n">1</span>
+</div>
+<div style="display: flex; align-items: center; gap: 6px; padding: 0 4px 5px; border-bottom: 4px solid #2e7d4f; border-radius: 0 0 6% 30%">
+<span style="padding: 1px 10px; background: #2e7d4f; color: #ffffff; font-size: 15px; font-weight: 700; border-radius: 9px 12px 8px 12px">Shopping 4</span>
+</div>
+<div class="b3" style="padding: 3px 12px; margin-bottom: 6px; font-size: 16px; background: #ffffff">Mail</div>
+<div class="b2" style="padding: 3px 12px; margin-bottom: 6px; font-size: 16px; background: #ffffff">Calendar</div>
+<span class="n" style="margin-bottom: 7px">3</span>
+<div class="b3" style="padding: 3px 11px; margin-bottom: 6px; font-size: 16px; border-style: dashed; color: #6b6862">+</div>
+</div>
+<div style="display: flex; align-items: center; gap: 9px; padding: 10px 14px; border-bottom: 2.5px solid #2b2a28">
+<button type="button" class="b2" aria-label="Back" style="width: 32px; height: 32px; flex: none; padding: 0; background: #ffffff; font-size: 19px">‹</button>
+<button type="button" class="b3" aria-label="Forward" style="width: 32px; height: 32px; flex: none; padding: 0; background: #ffffff; font-size: 19px">›</button>
+<button type="button" class="b2" aria-label="Reload" style="width: 32px; height: 32px; flex: none; padding: 0; background: #ffffff; font-size: 17px">↻</button>
+<div class="b1" style="flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 14px; font-size: 18px; color: #6b6862"><span>search, address, command, or find an open tab</span><span class="n">4</span></div>
+<button type="button" class="b3" style="display: flex; align-items: center; gap: 8px; padding: 3px 10px; background: #e4ecfb; font-size: 17px; font-weight: 700">split <span class="n">2</span></button>
+<button type="button" class="b2" style="padding: 3px 12px; background: #ffe45c; font-size: 17px; font-weight: 700">Ask</button>
+</div>
+<div style="flex: 1; min-height: 0; display: flex; align-items: stretch; padding: 16px; gap: 6px">
+<div class="b3" style="flex: 1; min-width: 0; position: relative; display: flex; flex-direction: column; gap: 14px; padding: 22px; box-sizing: border-box; border-color: #1f4e9c">
+<svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M2 3 L98 97 M97 4 L3 96" stroke="#d3cfc4" stroke-width="0.5" fill="none"></path></svg>
+<div class="ln" style="width: 52%; border-top-width: 9px; transform: rotate(-0.5deg)"></div>
+<div class="ln" style="width: 84%; transform: rotate(0.4deg)"></div>
+<div class="ln" style="width: 70%; transform: rotate(-0.3deg)"></div>
+<div class="b2" style="margin: auto; position: relative; padding: 4px 18px; background: #ffffff; font-size: 23px; transform: rotate(-2deg)">Chromium docs</div>
+</div>
+<div style="width: 22px; flex: none; display: flex; align-items: center; justify-content: center">
+<div class="b1" style="width: 8px; height: 76px; background: #2b2a28"></div>
+</div>
+<div class="b2" style="flex: 1; min-width: 0; position: relative; display: flex; flex-direction: column; gap: 14px; padding: 22px; box-sizing: border-box; border-color: #1f4e9c">
+<svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M3 2 L97 98 M98 3 L2 97" stroke="#d3cfc4" stroke-width="0.5" fill="none"></path></svg>
+<div class="ln" style="width: 40%; border-top-width: 9px; transform: rotate(0.6deg)"></div>
+<div class="ln" style="width: 78%; transform: rotate(-0.4deg)"></div>
+<div class="ln" style="width: 86%; transform: rotate(0.3deg)"></div>
+<div class="b3" style="margin: auto; position: relative; padding: 4px 18px; background: #ffffff; font-size: 23px; transform: rotate(1.6deg)">Tab groups</div>
+</div>
+</div>
+</div>
+<div style="width: 330px; flex: none; display: flex; flex-direction: column; gap: 12px; font-size: 19px; line-height: 1.22">
+<div style="display: flex; gap: 10px"><span class="n">1</span><span><b>Same groups, same spaces.</b> Only the bar moves: side or top.</span></div>
+<div style="display: flex; gap: 10px"><span class="n">2</span><span><b>Split view.</b> Two tabs share the window. Drag the middle to resize.</span></div>
+<div style="display: flex; gap: 10px"><span class="n">3</span><span><b>On a tab.</b> Hover for a preview. Right-click to pin, group or move it to a space.</span></div>
+<div style="display: flex; gap: 10px"><span class="n">4</span><span><b>Tab search</b> from the same bar.</span></div>
+<div class="b3" style="margin-top: 6px; padding: 10px 14px; background: #ffffff; font-size: 18px; transform: rotate(-0.8deg)"><b>Settings › Appearance</b><br>Tab bar: <span style="padding: 0 8px; border: 2px solid #2b2a28; border-radius: 12px 9px 12px 8px">side</span> <span style="padding: 0 8px; border: 2px solid #1f4e9c; border-radius: 9px 12px 8px 12px; background: #e4ecfb; font-weight: 700">top</span></div>
+<div style="margin-top: 6px; padding: 14px 16px; background: #fff3a8; box-shadow: 3px 4px 0 rgba(43, 42, 40, 0.15); font: 700 24px/1.18 Caveat, cursive; transform: rotate(-1.4deg)">Both tab bars and split view are already in Chromium's source. Our work is the switch, the look, and making groups behave the same in both.</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

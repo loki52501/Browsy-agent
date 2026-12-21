@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browsy: overall system design</title>
+<style>
+  :root {
+    --porcelain: #F3F6F5;
+    --paper: #FFFFFF;
+    --ink: #1B2440;
+    --slate: #566078;
+    --line: #D3DBD9;
+    --celadon: #DDEBE5;
+    --celadon-deep: #3A6A5A;
+    --gold: #A97A1F;
+    --gold-wash: #F7EDD5;
+    --iron: #96392D;
+    --display: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    --body: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
+    --mono: "Cascadia Mono", "Cascadia Code", Consolas, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--porcelain); color: var(--ink); font: 16px/1.55 var(--body); }
+  main { max-width: 980px; margin: 0 auto; padding: 48px 24px 96px; }
+  h1 { font: 600 2.6rem/1.08 var(--display); letter-spacing: -0.01em; margin: 0 0 14px; }
+  h2 { font: 600 1.55rem/1.2 var(--display); margin: 64px 0 10px; }
+  h3 { font: 600 1rem/1.3 var(--body); margin: 0 0 8px; }
+  p { margin: 0 0 12px; max-width: 72ch; }
+  small { color: var(--slate); font-size: 0.86rem; line-height: 1.4; display: block; }
+  code { font: 0.88em var(--mono); background: #E9EEEC; padding: 1px 5px; border-radius: 4px; }
+  .lede { font-size: 1.16rem; max-width: 64ch; }
+  .status { margin-top: 18px; padding: 12px 16px; background: var(--paper); border: 1px solid var(--line); border-left: 4px solid var(--ink); border-radius: 6px; max-width: 72ch; }
+
+  .prims { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-top: 14px; }
+  .prim { border: 1px solid var(--ink); border-radius: 10px; padding: 14px; background: var(--paper); }
+  .prim b { font: 600 1.25rem/1.1 var(--display); display: block; margin-bottom: 6px; }
+  .prim.gold { border-color: var(--gold); background: var(--gold-wash); }
+  .prim.gold b { color: var(--gold); }
+
+  figure { margin: 16px 0 0; }
+  figure svg { width: 100%; height: auto; display: block; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
+  figcaption { font-size: 0.88rem; color: var(--slate); margin-top: 6px; }
+  .svg-box { fill: var(--celadon); stroke: var(--ink); stroke-width: 1.2; }
+  .svg-plain { fill: #F4F6F6; stroke: var(--line); stroke-width: 1.2; }
+  .svg-gold { fill: var(--gold-wash); stroke: var(--gold); stroke-width: 1.4; }
+  .svg-out { fill: none; stroke: var(--ink); stroke-width: 1.2; stroke-dasharray: 6 5; }
+  .svg-t { font: 600 19px var(--display); fill: var(--ink); }
+  .svg-s { font: 13px var(--body); fill: var(--slate); }
+  .svg-l { font: 13px var(--body); fill: var(--ink); }
+  .arrow { stroke: var(--ink); stroke-width: 1.6; fill: none; marker-end: url(#ah); }
+  .arrow.dash { stroke-dasharray: 5 5; stroke: var(--slate); marker-end: url(#ahs); }
+  .arrow.goldline { stroke: var(--gold); marker-end: url(#ahg); }
+
+  .arch { margin-top: 14px; display: grid; gap: 12px; }
+  .layer { border: 1px solid var(--ink); border-radius: 10px; padding: 14px; background: var(--paper); }
+  .layer.outside { border-style: dashed; background: transparent; }
+  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+  .row + .row, .inner { margin-top: 12px; }
+  .box { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--celadon); font-weight: 600; font-size: 0.95rem; }
+  .box small { font-weight: 400; margin-top: 3px; }
+  .box.plain { background: #F4F6F6; }
+  .box.gold { background: var(--gold-wash); border-color: var(--gold); }
+  .inner { border: 1px solid var(--celadon-deep); border-radius: 8px; padding: 12px; background: #F7FBF9; }
+  .inner.page { border-style: dashed; border-color: var(--slate); background: #FBFBFB; }
+
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; font-size: 0.93rem; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-top: 1px solid var(--line); }
+  thead th { border-top: 0; background: #EAF0EE; font-weight: 600; }
+  td.fix { border-left: 3px solid var(--gold); }
+  td.name { white-space: nowrap; font-weight: 600; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; margin-top: 12px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; background: var(--paper); }
+  .card.not { border-style: dashed; background: transparent; }
+  ul, ol { margin: 0; padding-left: 20px; }
+  li { margin-bottom: 5px; }
+  pre { margin: 12px 0 0; padding: 14px 16px; background: var(--ink); color: #E7ECF5; border-radius: 8px; font: 0.82rem/1.55 var(--mono); overflow-x: auto; }
+  pre .c { color: #9FB0CC; }
+  pre .g { color: #E9C46A; }
+  .feed { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); overflow: hidden; font-size: 0.88rem; }
+  .ev { display: grid; grid-template-columns: 86px 92px 1fr; gap: 10px; padding: 6px 12px; border-top: 1px solid #EDF1F0; align-items: baseline; }
+  .ev:first-child { border-top: 0; }
+  .ev .t { font: 0.8rem var(--mono); color: var(--slate); }
+  .ev .lane { font-weight: 600; }
+  .ev.gold { background: var(--gold-wash); }
+  .ev.gold .lane { color: var(--gold); }
+  .ask { border: 2px solid var(--ink); border-radius: 10px; padding: 16px 18px; background: var(--paper); margin-top: 12px; }
+  @media (max-width: 720px) {
+    h1 { font-size: 2rem; }
+    table { font-size: 0.86rem; }
+    td.name { white-space: normal; }
+    .ev { grid-template-columns: 70px 78px 1fr; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Browsy: overall system design</h1>
+<p class="lede">A browser with an agent built in. You type or speak; it acts on the page straight away, watches the page as a live stream, notices its own mistakes, learns how each website works, and shows you everything it does.</p>
+<p class="status"><b>This is a design, not a finished product.</b> The build is paused until you approve it. It replaces the earlier design and is organised around your five primitives. The second section is what I saw in your Aside browser today.</p>
+
+<h2>The five primitives</h2>
+<div class="prims">
+  <div class="prim"><b>Act</b>Everything that can be done to the browser and to a web page. One entry point.</div>
+  <div class="prim"><b>Observe</b>Reads the page as a live stream of changes, not as screenshots.</div>
+  <div class="prim"><b>Reason</b>Decides what to do next. Fast judgments by Jev, planning by Claude.</div>
+  <div class="prim gold"><b>Reinforce</b>Learns how each website works and writes a new class of actions for it.</div>
+  <div class="prim"><b>Store</b>Keeps everything: events, runs, site classes, notes, your preferences.</div>
+</div>
+<figure>
+  <svg viewBox="0 0 940 440" role="img" aria-label="How the five primitives connect">
+    <defs>
+      <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1B2440"/></marker>
+      <marker id="ahs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#566078"/></marker>
+      <marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#A97A1F"/></marker>
+    </defs>
+
+    <rect class="svg-plain" x="20" y="36" width="160" height="68" rx="8"/>
+    <text class="svg-t" x="100" y="66" text-anchor="middle">You</text>
+    <text class="svg-s" x="100" y="87" text-anchor="middle">type or speak, any time</text>
+
+    <rect class="svg-box" x="250" y="30" width="440" height="80" rx="8"/>
+    <text class="svg-t" x="470" y="64" text-anchor="middle">REASON</text>
+    <text class="svg-s" x="470" y="87" text-anchor="middle">Jev for quick judgments, Claude for planning</text>
+
+    <rect class="svg-box" x="250" y="180" width="190" height="80" rx="8"/>
+    <text class="svg-t" x="345" y="214" text-anchor="middle">ACT</text>
+    <text class="svg-s" x="345" y="237" text-anchor="middle">browser, page, site</text>
+
+    <rect class="svg-box" x="500" y="180" width="190" height="80" rx="8"/>
+    <text class="svg-t" x="595" y="214" text-anchor="middle">OBSERVE</text>
+    <text class="svg-s" x="595" y="237" text-anchor="middle">live stream of changes</text>
+
+    <rect class="svg-plain" x="250" y="330" width="440" height="64" rx="8"/>
+    <text class="svg-t" x="470" y="360" text-anchor="middle">Web pages</text>
+    <text class="svg-s" x="470" y="381" text-anchor="middle">in the agent's own tabs</text>
+
+    <rect class="svg-gold" x="20" y="180" width="170" height="80" rx="8"/>
+    <text class="svg-t" x="105" y="214" text-anchor="middle" style="fill:#A97A1F">REINFORCE</text>
+    <text class="svg-s" x="105" y="237" text-anchor="middle">learn from outcomes</text>
+
+    <rect class="svg-box" x="20" y="330" width="170" height="64" rx="8"/>
+    <text class="svg-t" x="105" y="360" text-anchor="middle">STORE</text>
+    <text class="svg-s" x="105" y="381" text-anchor="middle">everything</text>
+
+    <rect class="svg-out" x="760" y="30" width="160" height="364" rx="8"/>
+    <text class="svg-t" x="840" y="64" text-anchor="middle">MONITOR</text>
+    <text class="svg-s" x="840" y="87" text-anchor="middle">outside the browser</text>
+    <text class="svg-s" x="840" y="200" text-anchor="middle">sees every event</text>
+    <text class="svg-s" x="840" y="218" text-anchor="middle">as it happens:</text>
+    <text class="svg-s" x="840" y="244" text-anchor="middle">model calls,</text>
+    <text class="svg-s" x="840" y="262" text-anchor="middle">tool calls,</text>
+    <text class="svg-s" x="840" y="280" text-anchor="middle">page changes,</text>
+    <text class="svg-s" x="840" y="298" text-anchor="middle">what was learned</text>
+
+    <path class="arrow" d="M180 70H248"/>
+    <path class="arrow" d="M345 110V178"/>
+    <text class="svg-l" x="355" y="150">actions</text>
+    <path class="arrow" d="M595 180V112"/>
+    <text class="svg-l" x="605" y="150">what changed</text>
+    <path class="arrow" d="M345 260V328"/>
+    <text class="svg-l" x="355" y="300">real clicks and keys</text>
+    <path class="arrow" d="M595 330V262"/>
+    <text class="svg-l" x="605" y="300">page stream</text>
+    <path class="arrow goldline" d="M250 220H192"/>
+    <text class="svg-l" x="221" y="209" text-anchor="middle" style="fill:#A97A1F;font-size:11.5px">outcomes</text>
+    <path class="arrow goldline" d="M105 260V328"/>
+    <text class="svg-l" x="115" y="300" style="fill:#A97A1F">site classes</text>
+    <path class="arrow dash" d="M690 70H758"/>
+    <path class="arrow dash" d="M690 220H758"/>
+    <path class="arrow dash" d="M690 362H758"/>
+  </svg>
+  <figcaption>The inner loop is Observe, Reason, Act. Reinforce (gold) turns outcomes into site classes that Act uses next time. Store is read by Reason and Act. The Monitor only watches.</figcaption>
+</figure>
+
+<h2>What I saw in your Aside browser today</h2>
+<p>I went through its chat, every settings section, a live task, a mid-run message and one routine. The task used the model your Aside is set to, so its timing is not a benchmark. Nothing was changed in settings. One test task was added to your task list.</p>
+<table>
+  <thead><tr><th>What Aside does</th><th>What we take from it</th></tr></thead>
+  <tbody>
+    <tr><td>The agent works in its own "Agent Tabs" while your tab stays in front. The task view shows live previews of those tabs.</td><td class="fix">Same: agent tabs plus a live view.</td></tr>
+    <tr><td>It acts mostly by running code in a persistent JavaScript session (steps marked with a code icon), plus a few browser tools such as listing tabs.</td><td class="fix">Code as action is first-class inside Act, with a session that keeps its state.</td></tr>
+    <tr><td>It read the page by saving a screenshot file and reading the image.</td><td class="fix">We replace this with the Observe stream. A screenshot is only the fallback.</td></tr>
+    <tr><td>It narrates between steps, shows "Working for 1m 21s", and tags a failed step "Error". It noticed the address had not changed after a search and re-checked. It recovered when its code session reset.</td><td class="fix">Aside relies on the model noticing. We add a supervisor that checks every action mechanically.</td></tr>
+    <tr><td>A message typed during a run is held above the chat box with "Send now", edit and remove; the run continues. "Send now" drops it into the running turn at the next step, and the agent adapted. A setting picks the default: after the task, or right away. Stop is a separate button.</td><td class="fix">Same three verbs (queue, steer, stop), but the agent works out which one you meant.</td></tr>
+    <tr><td>A three-step test task took about 1 minute 20 seconds.</td><td class="fix">This is the gap a quick path for simple commands is meant to close.</td></tr>
+    <tr><td>Memory is markdown files in folders (episodic, entities, playbooks, user, routines). Every task leaves a visible change ("2 files changed"). "Dream now" consolidates them.</td><td class="fix">Store and Reinforce follow this, and add per-site action classes with scores.</td></tr>
+    <tr><td>Models: a default model and a separate light model, from many providers.</td><td class="fix">Reason has two speeds for the same reason.</td></tr>
+    <tr><td>A routine is a schedule attached to a task thread. Each run is added to that thread, runs with confirmations skipped, saves its output to a project folder, and reported that it had started late.</td><td class="fix">Tasks are threads; a routine is a schedule on a thread, with stricter rules when nobody is watching.</td></tr>
+    <tr><td>Permissions: a guard mode, a sandbox for commands, folders it may view or edit, and allow, ask and deny rules. A vault signs in without the model seeing passwords.</td><td class="fix">Same shape for our safety rules.</td></tr>
+    <tr><td>The "Agent runtime" is a separately versioned part. A command-line tool and an MCP server let other agents drive it.</td><td class="fix">Our harness is a replaceable runtime with a local interface. The Monitor uses that interface first.</td></tr>
+  </tbody>
+</table>
+
+<h2>Act: one entry point, three families</h2>
+<p>Every action goes through Act, so every action is checked, logged and repairable in the same way. The third family is the one that grows.</p>
+<table>
+  <thead><tr><th>Family</th><th>What it covers</th><th>Examples</th></tr></thead>
+  <tbody>
+    <tr><td class="name">act.browser</td><td>The browser itself.</td><td><code>newTab</code> <code>switchTab</code> <code>closeTab</code> <code>navigate</code> <code>back</code> <code>reload</code> <code>newWindow</code> <code>download</code></td></tr>
+    <tr><td class="name">act.page</td><td>Anything on a web page, including code as action.</td><td><code>click</code> <code>type</code> <code>press</code> <code>scroll</code> <code>select</code> <code>hover</code> <code>upload</code> <code>script</code> (code in the page) <code>sequence</code> (code that calls other actions)</td></tr>
+    <tr><td class="name">act.site</td><td>Actions learned for one website. Written by Reinforce.</td><td><code>shop.test.search(query)</code> <code>shop.test.addToCart(name)</code> <code>shop.test.dismissCookieBanner()</code></td></tr>
+  </tbody>
+</table>
+<pre><span class="c">// The base classes ship with the app.</span>
+class BrowserActions { newTab(url) {} switchTab(id) {} navigate(url) {} back() {} }
+class PageActions    { click(ref) {} type(ref, text) {} scroll(dir) {} script(code) {} }
+class SiteActions    { <span class="c">/* every learned method gets the same checks as a primitive */</span> }
+
+<span class="c">// Written by Reinforce, kept in Store, loaded when a tab is on this site.</span>
+<span class="g">class ShopTest extends SiteActions</span> {
+  static domain  = "shop.test";
+  static version = 3;
+
+  async dismissCookieBanner() { <span class="c">/* learned from two repairs */</span> }
+  async search(query)         { <span class="c">/* learned from four good runs */</span> }
+  async addToCart(name)       { <span class="c">/* success check: the cart count goes up */</span> }
+}</pre>
+<p style="margin-top:12px">Every action returns the same kind of result: what it did to the page (navigated, changed, nothing), what Observe saw, and any mistake and repair. If a learned method stops working because the site changed, Act falls back to the primitives and tells Reinforce.</p>
+
+<h2>Observe: a stream, not screenshots</h2>
+<div class="two">
+  <div class="card">
+    <h3>What it watches</h3>
+    <ul>
+      <li>Elements appearing, disappearing or changing</li>
+      <li>Navigation, new tabs, dialogs, downloads</li>
+      <li>Field values and focus</li>
+      <li>Network activity and failed requests</li>
+      <li>When the page has gone quiet</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>What it sends</h3>
+    <ul>
+      <li>To Reason: the current page as a short list of tagged elements, then only what changed since last time.</li>
+      <li>To you: the real tab, live, with the agent's cursor drawn on it.</li>
+      <li>To the Monitor: the same events, plus a live picture of the agent's tab.</li>
+    </ul>
+  </div>
+</div>
+<p style="margin-top:12px">Because Reason gets changes and not whole pages, each turn is smaller and quicker. A screenshot is taken only when a page cannot be read any other way, such as a drawing canvas.</p>
+
+<h2>Reason: two speeds</h2>
+<table>
+  <thead><tr><th></th><th>Quick path</th><th>Thinking path</th></tr></thead>
+  <tbody>
+    <tr><td class="name">Model</td><td>Jev (TypeSafe). Answers typed questions with probabilities.</td><td>Claude, streaming.</td></tr>
+    <tr><td class="name">Used for</td><td>Simple commands ("scroll down", "new tab", "go back"). What kind of message did you just send? Did that action work? What is blocking this button? Is the task done?</td><td>Multi-step tasks, writing code actions, anything new.</td></tr>
+    <tr><td class="name">How it acts</td><td>Our code reads the probabilities and calls Act directly. No Claude turn.</td><td>Each action starts the moment Claude finishes writing it, before the rest of its reply arrives.</td></tr>
+  </tbody>
+</table>
+<p style="margin-top:12px">A supervisor, which is plain code, checks every action: repeated with no effect, going in circles, errors in a row, stuck, blocked by a wall, "done" too early. It picks the cheapest fix: repair on the spot, ask Jev, correct Claude, or ask you.</p>
+
+<h2>Reinforce: how it learns a website</h2>
+<ol>
+  <li><b>Score.</b> After each run, every site method and note that was used gets a win or a fail.</li>
+  <li><b>Distil.</b> Action sequences that worked, and repairs that worked, become new or improved methods in that site's class. Oddities of the site become notes.</li>
+  <li><b>Try out.</b> A new method starts on trial: it runs with full checking and falls back to primitives if its success check fails.</li>
+  <li><b>Promote or retire.</b> Enough wins and it is trusted. Repeated fails, usually because the site changed, and it is retired or rewritten.</li>
+  <li><b>Tidy.</b> When the app is idle it merges duplicates and drops stale notes.</li>
+</ol>
+<p style="margin-top:12px">Your corrections ("no, the other button") count as the strongest signal. Methods that pay, send or delete are marked and always ask you first.</p>
+
+<h2>Store: everything, in files you can read</h2>
+<pre>store/
+  events/          <span class="c">every event of every run, append-only</span>
+  runs/            <span class="c">one summary per run</span>
+  conversations/   <span class="c">what you said and what it answered</span>
+  sites/shop.test/
+    actions.js     <span class="c">the site's Act class, versioned</span>
+    notes.md       <span class="c">how this site works</span>
+    stats.json     <span class="c">wins, fails, last used</span>
+  user/            <span class="c">your preferences</span>
+  artifacts/       <span class="c">files the agent produced or downloaded</span></pre>
+
+<h2>Streaming and interruption</h2>
+<p>Everything is an event on one stream: your words, page changes, Claude's reply as it is written, each action starting and finishing. You can speak or type at any moment. The agent works out what kind of message it is, so you do not have to choose.</p>
+<table>
+  <thead><tr><th>You say</th><th>Read as</th><th>What happens</th></tr></thead>
+  <tbody>
+    <tr><td>"Stop."</td><td class="name">Stop</td><td>Claude's reply is cut off and waiting actions are dropped. The run is saved so "continue" works.</td></tr>
+    <tr><td>"Actually, the second cheapest."</td><td class="name">Steer</td><td>Goes into the running task at the next action, at most one action away. Claude's current reply is restarted with your message included.</td></tr>
+    <tr><td>"Scroll down." "Open a new tab."</td><td class="name">Direct command</td><td>Done at once on the quick path, without a Claude turn.</td></tr>
+    <tr><td>"The code is 4821."</td><td class="name">Answer</td><td>Handed to the step that was waiting for it.</td></tr>
+    <tr><td>"After this, check my orders."</td><td class="name">New task</td><td>Held above the chat box with "Send now", edit and remove, as Aside does.</td></tr>
+  </tbody>
+</table>
+<p style="margin-top:12px">An action is never cut in half: not between pressing and releasing the mouse, not in the middle of typing into a field, not during a form submit. Voice is one more input: speech is turned into text as you talk and enters the same stream.</p>
+
+<h2>How the harness sits inside the browser</h2>
+<p>The harness is three pieces placed at three levels of the browser. Together they are one runtime with its own version, separate from the browser shell.</p>
+<div class="arch">
+  <div class="layer">
+    <h3>Browser app</h3>
+    <div class="row">
+      <div class="box plain">Shell<small>Tabs, address bar, chat panel, agent tabs with live view.</small></div>
+    </div>
+    <div class="inner">
+      <h3>1. Conductor, in the browser's own process (trusted)</h3>
+      <div class="row">
+        <div class="box">Reason, Act, Reinforce, Store<small>The loop and the event stream live here.</small></div>
+        <div class="box">Private control channel to each tab<small>Sends real mouse and keyboard input and receives network and page events. It is attached inside the process, so there is no open port for another program to use.</small></div>
+      </div>
+    </div>
+    <div class="inner page">
+      <h3>2. Probe, inside every web page</h3>
+      <div class="row">
+        <div class="box plain">The page's own scripts<small>Cannot see the probe.</small></div>
+        <div class="box">Probe<small>Our script, injected before the page loads, in a separate JavaScript world. It sees the same page, tags the elements, streams changes to Observe and draws the agent's cursor.</small></div>
+      </div>
+    </div>
+    <div class="inner page">
+      <h3>3. Code sandbox, a hidden locked page</h3>
+      <div class="row">
+        <div class="box">Runs model-written scripts and site classes<small>No files, no network. The only thing it can do is call Act.</small></div>
+      </div>
+    </div>
+  </div>
+  <div class="layer outside">
+    <h3>Outside the browser</h3>
+    <div class="row">
+      <div class="box plain">Monitor<small>Connects to a local address on your PC with a token.</small></div>
+      <div class="box plain">Claude API and TypeSafe Jev<small>The two model services.</small></div>
+    </div>
+  </div>
+</div>
+<table>
+  <thead><tr><th>Way to put an agent in a browser</th><th>Trade-off</th></tr></thead>
+  <tbody>
+    <tr><td class="name">Browser extension</td><td>Easy to install into Chrome, but it cannot control the browser's own interface and Chrome limits what it may do.</td></tr>
+    <tr><td class="name">Outside driver (browser-use, Playwright)</td><td>No browser to build, but every step crosses a process boundary, there is no hook on each step, and it is not a product a person browses in.</td></tr>
+    <tr><td class="name">Harness inside our own shell (this design)</td><td>Full control of tabs, input and page stream, and it runs today. We maintain the shell.</td></tr>
+    <tr><td class="name">Fork of Chromium</td><td>The deepest integration, and months of work.</td></tr>
+  </tbody>
+</table>
+
+<h2>The Monitor</h2>
+<p>A page you open outside the browser, on a second screen or another device on your network. It shows one line per event, in lanes, live. Click a line to see the exact request sent to Claude, the tool call and its result, or the page before and after. Finished runs can be replayed.</p>
+<div class="feed" aria-label="Example of the monitor's live feed">
+  <div class="ev"><span class="t">16:04:01.12</span><span class="lane">You</span><span>"Add the cheapest laptop to the cart"</span></div>
+  <div class="ev"><span class="t">16:04:01.31</span><span class="lane">Reason</span><span>Quick path: not a direct command. Handed to Claude.</span></div>
+  <div class="ev"><span class="t">16:04:02.48</span><span class="lane">Reason</span><span>Claude calls <code>act.page.click(e31 "Sort by price")</code></span></div>
+  <div class="ev"><span class="t">16:04:02.91</span><span class="lane">Act</span><span>click e31: page changed, 430 ms</span></div>
+  <div class="ev"><span class="t">16:04:02.93</span><span class="lane">Observe</span><span>List re-ordered, 24 items</span></div>
+  <div class="ev gold"><span class="t">16:04:04.10</span><span class="lane">Act</span><span>click e14 "Add to cart": blocked by dialog "We use cookies"</span></div>
+  <div class="ev gold"><span class="t">16:04:04.24</span><span class="lane">Reason</span><span>Jev: cookie banner 0.94. Decision: close it and retry.</span></div>
+  <div class="ev gold"><span class="t">16:04:04.70</span><span class="lane">Act</span><span><code>act.site.dismissCookieBanner()</code> worked; click e14 retried: page changed</span></div>
+  <div class="ev"><span class="t">16:04:05.05</span><span class="lane">Reinforce</span><span>shop.test: <code>dismissCookieBanner</code> +1 win</span></div>
+  <div class="ev"><span class="t">16:04:05.06</span><span class="lane">Store</span><span>9 events written</span></div>
+</div>
+<small style="margin-top:6px">An illustration with made-up data, to show the shape of the feed.</small>
+
+<h2>Tasks and routines</h2>
+<p>A task is a thread: your messages, the agent's steps and its answers. A routine is a schedule attached to a thread, so every run lands in the same place and can use what earlier runs learned. When nobody is watching, a routine may only do what you approved in advance; anything else waits for you. Each run reports its own problems, such as starting late or a site being down.</p>
+
+<h2>Safety rules built in</h2>
+<div class="two">
+  <div class="card"><ul>
+    <li>The agent works in its own tabs and its own profile.</li>
+    <li>Code the model writes, and learned site classes, cannot read files or reach the network.</li>
+    <li>The agent cannot type into password or card fields. It pauses and you type.</li>
+  </ul></div>
+  <div class="card"><ul>
+    <li>It asks before anything that cannot be undone: send, pay, delete.</li>
+    <li>Text on web pages is information, never instructions.</li>
+    <li>CAPTCHAs and sign-in walls are handed to you.</li>
+  </ul></div>
+</div>
+
+<h2>Build order</h2>
+<table>
+  <thead><tr><th>Slice</th><th>What you can do when it is finished</th></tr></thead>
+  <tbody>
+    <tr><td class="name">1. The loop</td><td>Type a task and watch it run: shell, probe, Act for browser and page, the Observe stream, Claude streaming, Store, and a first Monitor.</td></tr>
+    <tr><td class="name">2. Mistakes and interruption</td><td>The supervisor and repairs, stop and steer mid-run, and the quick path with Jev.</td></tr>
+    <tr><td class="name">3. Learning</td><td>Reinforce writes and scores site classes, and Act uses them.</td></tr>
+    <tr><td class="name">4. Around it</td><td>Voice input, routines, export of traces to TraceRoot on your cloud machine.</td></tr>
+  </tbody>
+</table>
+
+<h2>What I need from you</h2>
+<div class="ask">
+  <ol>
+    <li><b>Approve or change this design.</b> I continue the build only after that.</li>
+    <li><b>Voice.</b> Should speaking be in the first slices, or text first and voice in slice 4? My pick is text first.</li>
+    <li><b>The Monitor.</b> On this PC only, or reachable from your other devices? My pick is this PC only to start.</li>
+    <li><b>Access to the two model services.</b> Claude API access is required to run; a TypeSafe key is needed for Jev. I will give setup steps after approval. Never paste a key in chat.</li>
+  </ol>
+</div>
+
+</main>
+</body>
+</html>
