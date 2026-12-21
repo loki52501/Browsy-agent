@@ -5,21 +5,27 @@
 # changed project files without updating this file.
 
 project: Browsy
-updated: 2026-12-21T20:56:00Z
+updated: 2026-12-21T21:45:00Z
 
 now:
   task: none
-  step: build day steps 0-2 done on browsy-build (446afaa); step 3 skipped; not pushed
+  step: learned tools switched on (BROWSY_WATCH) and part D prepared; trial waits for the owner to rebind the token to api.anthropic.com only
   started: null
 
 next:
-  - Load learned tools into the registry (loadTool, ToolLibrary.forSite) and start Fixer and ToolSmith from monitor flags
   - Try the real Telegram bot on the new service, and ClaudeModel live once the Anthropic limit resets (2027-01-01)
   - Seat answers disagree between the two live runs (Dune row N, Hexed Metreon 2:30 PM); check against the site
-  - Step 3 trial once the owner stores the token: node scripts/smol-credential.ts claude-oauth --env CLAUDE_CODE_OAUTH_TOKEN --host api.anthropic.com --host platform.claude.com
+  - Part D trial: owner rebinds the token (node scripts/smol-credential.ts claude-oauth --env CLAUDE_CODE_OAUTH_TOKEN --host api.anthropic.com), then node scripts/tool-job.ts --check, then node scripts/tool-job.ts
+  - Then the job queue (limits, cooldown, raised by the fixer when no working run exists)
   - Owner to decide: push browsy-build and open a PR into main
 
 done:
+  - when: 2026-12-21
+    what: Part D prepared, not run. Image browsy-claude (node 22.24, Claude Code 2.1.354, user agent) exported to smol's registry (reference in .env BROWSY_TOOL_IMAGE); src/jobs (smol client, bundle, single-job path); scripts/tool-job.ts (--check)
+    proof: image build 42 s, 1774 micro-dollars; a fresh machine from it runs claude --version as agent in 1.5 s; test/toolJob.test.ts 4/4 three runs (fake smol, real Chrome for our test, the bundle's harness run alone); --check refuses the current binding (also platform.claude.com)
+  - when: 2026-12-21
+    what: Learned tools switched on. Crew workers get the library's tools and notes for the sites their task names; BROWSY_WATCH=on starts the watch monitor and the repair (fixer, tool smith, 3-run test, publish); fix runs are their own traces
+    proof: test/learn.test.ts through the service (struggle, loop+error flags, one fix, search_test_shop@1 trial, task 2 used it); Trace screen checked in a browser (scratchpad shots/learn-*.png); npm test 383/383 twice
   - when: 2026-12-21
     what: scripts/smol-credential.ts stores, lists and deletes smol credentials; value typed with echo off, never printed
     proof: dummy credential stored through a pseudo-terminal, listed, deleted; value absent from all output
@@ -79,8 +85,6 @@ done:
     proof: npm test
 
 blocked:
-  - what: Step 3 (Claude Code in smol trial) skipped, per the owner's rule
-    needs: the owner's Claude sign-in token stored in smol's secret store (GET /v1/credentials returned [] at 11:50 UTC 2026-12-21)
   - what: Anthropic API key is over its spend limit until 2027-01-01
     needs: the user to raise the limit; use the OpenAI endpoint meanwhile
   - what: TraceRoot detectors and labels
@@ -95,6 +99,10 @@ decisions:
   - (2026-12-21) Frozen class shapes live at the end of src/contracts.ts; slice-1 shapes stay until step 2 wiring replaces runTask
   - (2026-12-21) Builders run on the strongest model (Fable 5.2) at high effort, per the owner
   - (2026-12-21) Builders run as six parallel Agent calls, not one Workflow: a workflow runs only 2 agents at a time
+  - (2026-12-21) BROWSY_WATCH=on switches on the watch monitor and the fixer; off by default. Learned tools load whatever the switch
+  - (2026-12-21) Tool jobs have no turn, time or spend limit (owner's no-caps rule beats the brief); a job silent for 10 min is stopped as stuck
+  - (2026-12-21) The sign-in token is bound to api.anthropic.com only; tool-job.ts refuses a wider binding
+  - (2026-12-21) The tool image is built by exporting a prepared smol machine (smol has no build API)
   - (2026-12-21) src/browser belongs to the src/tools builder (browser tools need new CDP actions)
   # Only what changes how code is written. Full list: the two boards and docs/next-session-prompt.md.
   - Always stop for paying and for typing a password; otherwise the model judges what needs the user

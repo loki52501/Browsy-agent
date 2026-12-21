@@ -1,0 +1,73 @@
+// One tool job, end to end: Claude Code headless in a fresh smol machine writes a learned tool, and
+// Browsy's own test decides whether it is published on trial. The part D trial is the default job:
+// a trivial tool for the public test site.
+//
+//   node scripts/tool-job.ts            the trial
+//   node scripts/tool-job.ts --check    only checks the setup: image, credential and its hosts, keys
+//
+// Reads from .env: SMOLMACHINES_API_KEY, NOTTE_API_KEY, BROWSY_TOOL_IMAGE (the reference
+// scripts/smol-image.ts printed), BROWSY_TOOL_CREDENTIAL (default claude-oauth), BROWSY_TOOL_MEMORY_MB
+// (default 2048), BROWSY_TOOL_MODEL (Claude Code's default when unset), BROWSY_DATA_DIR (default data).
+// The job's trace goes to <data>/monitor, so the Trace screen shows it; the tool goes to the library.
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { notteBrowser, startNotteSession } from '../src/browser/notte.ts';
+import { smolClient } from '../src/jobs/smol.ts';
+import { runToolJob, type ToolJobSpec } from '../src/jobs/toolJob.ts';
+import { createMonitor } from '../src/monitor/index.ts';
+import { openToolLibrary } from '../src/watch/library.ts';
+
+process.loadEnvFile(new URL('../.env', import.meta.url));
+const env = process.env;
+/** The model's address: the only host the sign-in token may be sent to (Claude Code's network page: "Claude API requests"). */
+const MODEL_HOSTS = ['api.anthropic.com'];
+
+const missing = ['SMOLMACHINES_API_KEY', 'NOTTE_API_KEY', 'BROWSY_TOOL_IMAGE'].filter((name) => !env[name]);
+if (missing.length > 0) {
+  console.error(`Set ${missing.join(', ')} in .env.`);
+  process.exit(1);
+}
+const smol = smolClient({ apiKey: env.SMOLMACHINES_API_KEY!, baseUrl: env.SMOLMACHINES_BASE_URL || undefined });
+const credential = env.BROWSY_TOOL_CREDENTIAL || 'claude-oauth';
+const stored = (await smol.credentials()).find((c) => c.name === credential);
+console.log(`Image: ${env.BROWSY_TOOL_IMAGE}`);
+console.log(stored ? `Credential ${credential}: variable ${stored.envVar}, hosts ${stored.hosts.join(', ')}` : `Credential ${credential}: not in smol's secret store`);
+const ready = stored?.envVar === 'CLAUDE_CODE_OAUTH_TOKEN' && stored.hosts.length === MODEL_HOSTS.length && stored.hosts.every((h) => MODEL_HOSTS.includes(h));
+if (!ready) {
+  console.error(`The credential must exist, set CLAUDE_CODE_OAUTH_TOKEN, and be bound to ${MODEL_HOSTS.join(', ')} only. Store it with:\n  node scripts/smol-credential.ts ${credential} --env CLAUDE_CODE_OAUTH_TOKEN --host ${MODEL_HOSTS.join(' --host ')}`);
+  process.exit(1);
+}
+const leftovers = await smol.list('owner=browsy-job');
+if (leftovers.length > 0) console.log(`Deleting ${leftovers.length} machine(s) left by an earlier job.`);
+for (const machine of leftovers) await smol.remove(machine.id);
+if (process.argv.includes('--check')) {
+  console.log('Setup is ready.');
+  process.exit(0);
+}
+
+const job: ToolJobSpec = {
+  id: randomUUID().slice(0, 8),
+  site: 'the-internet.herokuapp.com',
+  toolName: 'open_example',
+  goal: 'Open one of the examples listed on the home page by its link text (an input such as "Checkboxes"), and return the heading and text of the page it opens.',
+  startUrl: 'https://the-internet.herokuapp.com/',
+};
+const dataDir = env.BROWSY_DATA_DIR || 'data';
+const monitor = await createMonitor({ env, dataDir });
+const result = await runToolJob(job, {
+  smol,
+  image: env.BROWSY_TOOL_IMAGE!,
+  credential,
+  modelHosts: MODEL_HOSTS,
+  resources: { cpus: 1, memoryMb: Number(env.BROWSY_TOOL_MEMORY_MB) || 2048 },
+  testBrowser: () => startNotteSession({ apiKey: env.NOTTE_API_KEY! }),
+  browser: notteBrowser({ apiKey: env.NOTTE_API_KEY!, proxies: false, pointer: false }),
+  library: openToolLibrary({ file: join(dataDir, 'watch', 'library.jsonl') }),
+  telemetry: monitor.telemetry,
+  ...(env.BROWSY_TOOL_MODEL ? { model: env.BROWSY_TOOL_MODEL } : {}),
+  log: console.log,
+});
+await monitor.stop();
+console.log(JSON.stringify({ job: job.id, status: result.status, reason: result.reason, version: result.version?.id, runs: result.runs?.map((r) => `${r.n}: ${r.detail}`), usage: result.usage }, null, 2));
+if (result.summary) console.log(`\nClaude Code's summary:\n${result.summary}`);
+console.log(`\nTrace: job-${job.id} (node web/scripts/panel.ts ${dataDir}, or the service's /monitor)`);
