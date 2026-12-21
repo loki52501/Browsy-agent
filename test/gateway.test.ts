@@ -308,3 +308,20 @@ test('dispose stops outbound messages', async () => {
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(sent.length, 0);
 });
+
+test('a file is never dropped: with no words it starts a task that says where the file is, and as a reply it goes to that task', async () => {
+  const { store, gateway, sent, calls } = setup();
+  const file = { name: 'tickets.csv', mime: 'text/csv', bytes: 120, path: '/data/files/5/7-tickets.csv' };
+  await gateway.handle({ ...says(''), file });
+  const task = store.state().tasks.get('t1' as TaskId);
+  assert.equal(task?.request, 'Attached file: tickets.csv (text/csv, 120 bytes), saved as /data/files/5/7-tickets.csv');
+  assert.deepEqual(calls.start, ['t1']);
+
+  await until(() => sent.length === 1, 'the acknowledgment');
+  await gateway.handle({ ...says('use this one instead', { replyTo: sent[0]!.messageId }), file: { ...file, name: 'new.csv', path: '/data/files/5/9-new.csv' } });
+  assert.deepEqual(calls.deliver, [['t1', 'use this one instead\nAttached file: new.csv (text/csv, 120 bytes), saved as /data/files/5/9-new.csv']]);
+
+  await gateway.handle(says('   '));
+  assert.equal(store.state().tasks.size, 1, 'a message with no words and no file is still nothing');
+  gateway.dispose();
+});

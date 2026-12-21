@@ -81,6 +81,15 @@ function quote(text: string): string {
   return flat.length > 60 ? `${flat.slice(0, 59)}…` : flat;
 }
 
+/** What a message says: its words, and where a file it brought was saved, so an agent can read or upload it. */
+function textOf(inbound: Inbound): string {
+  const words = inbound.text.trim();
+  const { file } = inbound;
+  if (!file) return words;
+  const note = `Attached file: ${file.name} (${file.mime}, ${file.bytes} bytes), saved as ${file.path}`;
+  return words ? `${words}\n${note}` : note;
+}
+
 function titleFrom(text: string): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, 64);
 }
@@ -127,13 +136,13 @@ export function createGateway(deps: {
   }
 
   async function handle(inbound: Inbound): Promise<void> {
-    const text = inbound.text.trim();
+    const text = textOf(inbound);
     if (!text) return;
     if (text.startsWith('/')) return command(inbound, text);
     const state = store.state();
     const pending = state.clarify.get(inbound.channel.chatId);
     if (pending && direct(inbound, state) === undefined) return pick(inbound, pending);
-    return route(inbound, text, await resolve(inbound, state, judge));
+    return route(inbound, text, await resolve({ ...inbound, text }, state, judge));
   }
 
   async function route(inbound: Inbound, text: string, to: Resolution): Promise<void> {
