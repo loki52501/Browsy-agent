@@ -95,6 +95,6 @@ export function nameElement(element: ElementFacts): string {
       : `an unnamed ${element.role} (${element.tag})`
     : element.name
       ? `the text "${element.name}" (${element.tag})`
-      : `a ${element.tag}`;
+      : `${/^[aeio]/.test(element.tag) ? 'an' : 'a'} ${element.tag}`;
   return element.ref ? `${what} (${element.ref})` : what;
 }
