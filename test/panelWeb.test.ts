@@ -190,7 +190,8 @@ test("a selected span's input and result, a model call's prompt and a warning co
   const click = await detail((s) => s.kind === 'tool');
   assert.deepEqual([click.payload?.input, click.payload?.output], [{ tool: 'click', ref: 'e1' }, { ok: true }]);
 
-  const call = await detail((s) => s.kind === 'llm');
+  // Name the agent: the first llm span in list order is not fixed when start times tie.
+  const call = await detail((s) => s.kind === 'llm' && s.agent === 'Dune lead');
   assert.deepEqual(promptOf(call.payload?.input), { system: 'You are Browsy.', tools: ['click'], messages: [{ role: 'user', text: 'Task: Do Dune lead', calls: [] }] });
 
   const warning = spans.find((s) => s.kind === 'anomaly');
