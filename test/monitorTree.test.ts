@@ -158,7 +158,7 @@ describe('the agent tree', () => {
     const report = await buildReport(monitor.store, 'last');
     assert.match(report, /^Trace run-1 {2}"imax-run"/);
     assert.match(report, /^ +\S+ {6}task dune-7pm +\S+ {2}\[worker\] {2}done$/m);
-    assert.match(report, /^ {6}worker +\/imax-run\/dune-lead\/dune-7pm .* 2 turns {2}2 model calls {2}1 actions {2}in 400 cached 2\.0k out 160 {2}\$/m);
+    assert.match(report, /^ {6}worker +dune-7pm .* 2 turns {2}2 model calls {2}1 actions {2}in 400 cached 2\.0k out 160 {2}\$/m);
   });
 
   test('a supervisor warning is an anomaly span, and the wait on the person it asks is a wait span after it', async () => {

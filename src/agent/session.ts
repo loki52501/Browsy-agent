@@ -135,7 +135,7 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 const LABEL_CHARS = 80;
 /** What a call did, in the tool's own first line: `click e12 (button "Count"): ok.` */
 const labelOf = (result: ToolResult): string | undefined => {
-  const said = result.kind === 'ok' ? result.output : result.kind === 'error' ? result.message : '';
+  const said = result.kind === 'ok' ? result.output : result.kind === 'error' ? result.message : result.kind === 'later' ? `started ${result.handle}` : '';
   return said.split('\n', 1)[0]?.trim().slice(0, LABEL_CHARS) || undefined;
 };
 const failure = (errorClass: string, message: string): Failure => ({ kind: 'error', errorClass, message });

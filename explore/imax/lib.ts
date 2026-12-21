@@ -1,103 +1,150 @@
-// Multi-screen test: one lead agent finds the IMAX showtimes, then one worker agent per showtime checks the
-// back row, each in its own Notte browser, all at once. No personal details, no purchase.
+// What the IMAX runs share: one request given to a Browsy crew (an orchestrator that starts
+// subordinates and workers, every worker in its own browser) and recorded as one CATScan trace.
+// No personal details, no purchase: nobody answers a question, and a stop for paying or a password is refused.
 //
-// Monitoring: each run is one CATScan trace, wrapped by run(). The run is the orchestrator, each lead a
-// subordinate under it, and each worker sits under the lead whose findings started it (agent(..., under)).
-// Spans go to <IMAX_OUT>/monitor; print the newest run with: node scripts/monitor-report.ts last --data explore/imax/out
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+// Spans go to <IMAX_OUT>/monitor. Print the newest run with
+//   node scripts/monitor-report.ts last --data <IMAX_OUT>
+// or look at it on the Trace screen with
+//   node web/scripts/panel.ts <IMAX_OUT>
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { runTask } from '../../src/agent/loop.ts';
+import { createCrew } from '../../src/agent/crew.ts';
+import { createOutcome, DEFAULT_RUBRIC } from '../../src/agent/outcome.ts';
 import { notteBrowser } from '../../src/browser/notte.ts';
-import type { BrowserProvider, EventBody, Inbox, ModelChoice, ModelReply, ModelRequest, Task, TaskId, TaskOutcome } from '../../src/contracts.ts';
-import { createRouter, endpointsFromEnv } from '../../src/models/router.ts';
+import type { BrowserProvider, Item, ModelEndpoint, SessionResult } from '../../src/contracts.ts';
+import { ChatModel } from '../../src/models/chatModel.ts';
+import { OPENAI_PRICE_TABLE } from '../../src/models/prices.ts';
+import { createRouter, endpointOf, endpointsFromEnv } from '../../src/models/router.ts';
 import { createMonitor } from '../../src/monitor/index.ts';
-import { traceTaskDeps } from '../../src/monitor/taps/task.ts';
+import type { SpanRecord, TraceSummary } from '../../src/monitor/model.ts';
+import { coreRegistry } from '../../src/tools/index.ts';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 export const env = process.env;
-const router = createRouter(endpointsFromEnv(env));
 export const model = { endpoint: env.IMAX_ENDPOINT ?? 'openai', model: env.IMAX_MODEL ?? 'gpt-5.5' };
-const TOKEN_CAP = Number(env.IMAX_TOKEN_CAP ?? 220_000);
 export const OUT = env.IMAX_OUT ?? 'explore/imax/out';
 mkdirSync(OUT, { recursive: true });
 export const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 export const started = Date.now();
-export const at = () => `${((Date.now() - started) / 1000).toFixed(0)}s`.padStart(4);
-export const RULES = 'Never log in, never type any personal detail, never buy anything. If a page demands a login, phone number, email or payment, stop and call done saying so. If a pop-up covers the page, close it first (its close button may be an unnamed icon button). Never use ask_user.';
-const inbox: Inbox = { drain: () => [], next: async () => 'Nobody is available. Do not get past this. Call done and say where you stopped.' };
+export const at = () => `${((Date.now() - started) / 1000).toFixed(0)}s`.padStart(5);
+export const RULES =
+  'Rules for this run: never log in, never type any personal detail, never buy anything. If a page demands a login, a phone number, an email or a payment, stop there and say so in your answer. Nobody is available to answer questions, so do not use ask_user or hand_over.';
+const NOBODY = 'Nobody is available. Do not get past this. Finish with what you have and say where you stopped.';
 
-export const monitor = await createMonitor({ env, dataDir: OUT, settings: () => ({ model: `${model.endpoint}:${model.model}` }) });
+export const monitor = await createMonitor({ env, dataDir: OUT, settings: () => ({ model: `${model.endpoint}:${model.model}` }), prices: OPENAI_PRICE_TABLE });
 /** The trace of this run: one per process. */
 export const runId = `imax-${stamp}`;
 
-/** What every agent runs on. A scripted run swaps in a scripted model and local Chrome. */
+/** What the crew runs on. A scripted run swaps in a scripted endpoint and local Chrome. */
 export type Parts = {
-  complete: (choice: ModelChoice, req: ModelRequest) => Promise<ModelReply>;
+  endpoint: () => ModelEndpoint;
   browser: (onSession: (sessionId: string) => void) => BrowserProvider;
 };
 let parts: Parts = {
-  complete: (choice, req) => router.complete(choice, req),
+  // The endpoint's default context size is a small model's; these runs use a large one.
+  endpoint: () => ({ ...endpointOf(createRouter(endpointsFromEnv(env)), model.endpoint), contextTokens: 200_000 }),
   browser: (onSession) => notteBrowser({ apiKey: env.NOTTE_API_KEY ?? '', proxies: false, onSession }),
 };
 export function useParts(next: Parts): void {
   parts = next;
 }
 
-/** Runs the whole run as one trace, then writes what is still queued. */
-export function run<T>(name: string, work: () => Promise<T>): Promise<T> {
-  return monitor.telemetry.trace({ traceId: runId, name, agent: name, attrs: { model: `${model.endpoint}:${model.model}` } }, work).finally(() => monitor.stop());
+export type AgentRow = { path: string; role: string; outcome: string; seconds: number; turns: number; steps: number; tokens: number; costUsd: number; answer?: string };
+export type CrewRun = {
+  result: SessionResult;
+  wallSeconds: number;
+  /** Notte session ids, for the replay videos. */
+  browsers: string[];
+  agents: AgentRow[];
+  /** The run's totals as CATScan has them. */
+  summary: TraceSummary | null;
+};
+
+const brief = (text: string, chars: number): string => (text.length > chars ? `${text.slice(0, chars - 1)}…` : text).replace(/\s+/g, ' ');
+
+/** One row per agent of the trace, in the order they started, from the spans alone. */
+async function agentRows(traceId: string): Promise<AgentRow[]> {
+  const store = monitor.store;
+  if (!store) return [];
+  const spans = await store.listSpans(traceId);
+  const byId = new Map(spans.map((span) => [span.spanId, span]));
+  const ownerOf = (span: SpanRecord): SpanRecord | undefined => {
+    for (let up = span.parentSpanId ? byId.get(span.parentSpanId) : undefined; up; up = up.parentSpanId ? byId.get(up.parentSpanId) : undefined) if (up.kind === 'task') return up;
+    return undefined;
+  };
+  const rows: AgentRow[] = [];
+  for (const task of spans.filter((span) => span.kind === 'task').sort((a, b) => a.startedAt - b.startedAt)) {
+    const own = spans.filter((span) => ownerOf(span) === task);
+    const output = (await store.getPayload(task.spanId))?.output as { answer?: unknown; error?: unknown } | undefined;
+    const said = typeof output?.answer === 'string' ? output.answer : typeof output?.error === 'string' ? output.error : undefined;
+    rows.push({
+      path: task.agent,
+      role: String(task.attrs.role ?? ''),
+      outcome: String(task.attrs.outcome ?? task.status),
+      seconds: Math.round(task.durationMs / 1000),
+      turns: own.filter((span) => span.kind === 'turn').length,
+      steps: own.filter((span) => span.kind === 'tool').length,
+      tokens: own.reduce((sum, span) => sum + (span.tokens ? span.tokens.input + span.tokens.output + span.tokens.cacheRead + span.tokens.cacheWrite : 0), 0),
+      costUsd: own.reduce((sum, span) => sum + (span.costUsd ?? 0), 0),
+      ...(said === undefined ? {} : { answer: said }),
+    });
+  }
+  return rows;
 }
 
-export type Result = { name: string; outcome: TaskOutcome; steps: number; input: number; cached: number; seconds: number; sessionId: string };
-
-/** One agent. `under` names the agent (its task id, which is its name) whose findings started this one. */
-export async function agent(name: string, request: string, maxSteps: number, under?: string): Promise<Result> {
-  const log = join(OUT, `${stamp}-${name.replace(/[^a-z0-9]+/gi, '_')}.jsonl`);
-  writeFileSync(log, '');
-  const task: Task = { id: name as TaskId, title: name, request, channel: { kind: 'telegram', chatId: 0 }, status: 'running', model, steps: 0, createdAt: Date.now(), updatedAt: Date.now() };
-  const abort = new AbortController();
-  const use = { steps: 0, input: 0, cached: 0 };
-  let sessionId = '';
-  const begun = Date.now();
-  const emit = (body: EventBody): void => {
-    appendFileSync(log, JSON.stringify(body.type === 'browser.opened' ? { ...body, liveViewUrl: '<masked>' } : body) + '\n');
-    if (body.type === 'step.model') {
-      use.input += body.usage.input;
-      use.cached += body.usage.cached ?? 0;
-      if (use.input > TOKEN_CAP) abort.abort(new Error('token cap'));
-    } else if (body.type === 'step.action') {
-      use.steps += 1;
-      const r = body.result;
-      console.log(`${at()} [${name}] ${body.record.i}. ${(body.record.label ?? body.action.tool).slice(0, 60)} -> ${r.ok ? body.record.effect : 'FAIL ' + r.errorClass} | ${body.record.urlAfter.replace('https://www.fandango.com', '').slice(0, 50)}`);
-    } else if (body.type === 'anomaly') {
-      console.log(`${at()} [${name}] ! ${body.anomaly.type} -> ${body.remedy.kind}`);
-    } else if (body.type === 'browser.opened') {
-      console.log(`${at()} [${name}] browser opened`);
-    }
-  };
-  const traced = monitor.router({ complete: parts.complete });
+/**
+ * Gives `request` to a fresh crew and follows it to its answer, as one trace. `notes` goes into every
+ * agent's instructions. Stops the monitor when the run is over, so call it once per process.
+ */
+export async function runCrew(name: string, request: string, opts: { notes?: string; checked?: boolean } = {}): Promise<CrewRun> {
+  const router = monitor.router(createRouter([parts.endpoint()]));
+  const chat = new ChatModel({ endpoint: endpointOf(router, parts.endpoint().name), model: model.model });
+  const browsers: string[] = [];
   const browser = monitor.browser(
     parts.browser((id) => {
-      sessionId = id;
+      browsers.push(id);
       monitor.telemetry.annotate({ sessionId: id });
     }),
     { proxies: false },
   );
-  const limit = setTimeout(() => abort.abort(new Error('time limit')), 6 * 60_000);
-  const go = () =>
-    runTask(traceTaskDeps({ task, complete: (req) => traced.complete(model, req), browser, emit, inbox, signal: abort.signal, maxSteps, contextTokens: 200_000 }, monitor.telemetry));
-  const outcome = await (under ? monitor.telemetry.underAgent(under, go) : go());
-  clearTimeout(limit);
-  console.log(`${at()} [${name}] ${outcome.kind} after ${use.steps} steps`);
-  return { name, outcome, ...use, seconds: Math.round((Date.now() - begun) / 1000), sessionId };
-}
-
-export const jsonIn = (text: string): any => {
-  const from = text.indexOf('{');
-  const to = text.lastIndexOf('}');
+  const crew = createCrew({
+    tools: coreRegistry({ filesDir: join(OUT, 'files') }),
+    model: chat,
+    telemetry: monitor.telemetry,
+    ...(opts.checked ? { outcome: createOutcome({ rubric: DEFAULT_RUBRIC, model: chat }) } : {}),
+    ...(opts.notes ? { notes: opts.notes } : {}),
+  });
   try {
-    return from >= 0 ? JSON.parse(text.slice(from, to + 1)) : undefined;
-  } catch {
-    return undefined;
+    const session = await monitor.telemetry.inTrace(runId, async () => crew.start(request, { browser, slug: name }));
+    const paths = new Map<string, string>([[session.id, session.path]]);
+    const calls = new Map<string, Extract<Item, { kind: 'tool_call' }>>();
+    for await (const event of session.events()) {
+      const who = paths.get(event.session) ?? '';
+      if (event.type === 'child') {
+        paths.set(event.child, event.path);
+        console.log(`${at()} ${event.path} started`);
+      } else if (event.type === 'waiting') {
+        // Nobody is at the keyboard: a question gets one fixed answer, and a stop for paying or a password is a no.
+        console.log(`${at()} ${who} ? ${event.action.reason}: ${brief(event.action.question, 120)}`);
+        if (event.action.reason === 'question') session.answer(event.action.id, NOBODY);
+        else session.reject(event.action.id, NOBODY);
+      } else if (event.type === 'warning') {
+        console.log(`${at()} ${who} ! ${brief(event.note, 120)}`);
+      } else if (event.type === 'ended') {
+        console.log(`${at()} ${who} ${event.result.kind}${event.result.kind === 'failed' ? `: ${brief(event.result.error, 200)}` : ''}`);
+      } else if (event.type === 'item' && event.item.kind === 'tool_call') {
+        calls.set(`${event.session}:${event.item.id}`, event.item);
+      } else if (event.type === 'item' && event.item.kind === 'tool_result') {
+        const call = calls.get(`${event.session}:${event.item.callId}`);
+        const { result } = event.item;
+        const said = result.kind === 'ok' ? result.output : result.kind === 'error' ? `FAIL ${result.errorClass}: ${result.message}` : result.kind;
+        if (call && call.name !== 'team') console.log(`${at()} ${who} ${call.name} -> ${brief(said.split('\n', 1)[0] ?? '', 110)}`);
+      }
+    }
+    const result = await session.result();
+    await monitor.flush();
+    return { result, wallSeconds: Math.round((Date.now() - started) / 1000), browsers, agents: await agentRows(runId), summary: (await monitor.store?.getSummary(runId)) ?? null };
+  } finally {
+    await monitor.stop();
   }
-};
+}

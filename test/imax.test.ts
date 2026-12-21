@@ -1,5 +1,6 @@
 // The IMAX multi-agent run, scripted, in real headless Chrome on the local test site: one trace whose
-// task spans are the run, its two leads, and each worker under the lead whose findings started it.
+// task spans are the orchestrator, a lead per film under it, and under each lead the worker that found
+// the film's shows and one worker per show.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,35 +12,46 @@ import { createFileTelemetry } from '../src/monitor/store/file.ts';
 
 const skip = findChrome() ? false : 'Chrome not found: install Google Chrome or set BROWSY_CHROME to run the IMAX run';
 
-test('the IMAX run is one trace of three levels: the run, the leads under it, each worker under the lead that found its show', { skip }, async () => {
+test('the IMAX run is one trace of three levels: the orchestrator, the leads under it, each worker under the lead that started it', { skip }, async () => {
   const out = mkdtempSync(join(tmpdir(), 'browsy-imax-'));
   try {
-    const { traceId, report } = await scriptedRun(out);
+    const { traceId, answer, report } = await scriptedRun(out);
+    assert.match(answer, /^Back rows checked\.\n.*dune-lead \[done\] Dune: 2 show\(s\).*\n.*hexed-lead \[done\] Hexed: 1 show\(s\)/);
     // Read back from the files, as a later process would.
     const store = createFileTelemetry(join(out, 'monitor'));
     const spans = await store.listSpans(traceId);
     const summary = await store.getSummary(traceId);
     await store.close();
 
+    const ROOT = '/imax-scripted-run';
     const agents = new Map(spans.filter((s) => s.kind === 'task').map((s) => [s.agent, s]));
-    const parentOf = (name: string) => spans.find((s) => s.spanId === agents.get(name)?.parentSpanId)?.agent ?? null;
-    const roleOf = (name: string) => agents.get(name)?.attrs.role;
-    assert.deepEqual([...agents.keys()].sort(), ['Dune 7:00p', 'Dune 9:30p', 'Dune lead', 'Hexed 8:15p', 'Hexed lead', 'IMAX scripted run']);
-    assert.deepEqual([parentOf('IMAX scripted run'), roleOf('IMAX scripted run')], [null, 'orchestrator']);
-    for (const lead of ['Dune lead', 'Hexed lead']) assert.deepEqual([parentOf(lead), roleOf(lead)], ['IMAX scripted run', 'subordinate']);
-    for (const [worker, lead] of [['Dune 7:00p', 'Dune lead'], ['Dune 9:30p', 'Dune lead'], ['Hexed 8:15p', 'Hexed lead']] as const) {
-      assert.deepEqual([parentOf(worker), roleOf(worker), agents.get(worker)?.attrs.outcome], [lead, 'worker', 'done']);
+    const parentOf = (path: string) => spans.find((s) => s.spanId === agents.get(path)?.parentSpanId)?.agent ?? null;
+    const roleOf = (path: string) => agents.get(path)?.attrs.role;
+    const workers = { 'dune-lead': ['dune-shows', 'dune-7-00p', 'dune-9-30p'], 'hexed-lead': ['hexed-shows', 'hexed-8-15p'] };
+    assert.deepEqual([...agents.keys()].sort(), [ROOT, ...Object.entries(workers).flatMap(([lead, names]) => [`${ROOT}/${lead}`, ...names.map((name) => `${ROOT}/${lead}/${name}`)])].sort());
+    assert.deepEqual([parentOf(ROOT), roleOf(ROOT)], [null, 'orchestrator']);
+    for (const [lead, names] of Object.entries(workers)) {
+      assert.deepEqual([parentOf(`${ROOT}/${lead}`), roleOf(`${ROOT}/${lead}`)], [ROOT, 'subordinate']);
+      for (const name of names) {
+        const worker = `${ROOT}/${lead}/${name}`;
+        assert.deepEqual([parentOf(worker), roleOf(worker), agents.get(worker)?.attrs.outcome], [`${ROOT}/${lead}`, 'worker', 'done']);
+      }
     }
     assert.ok(spans.every((s) => s.traceId === traceId));
-    // The browser work of each agent is in its own browser: one session per agent.
-    assert.equal(spans.filter((s) => s.kind === 'engine' && s.name === 'open').length, 5);
+    // Only workers browse, each in a browser of its own.
+    const opens = spans.filter((s) => s.kind === 'engine' && s.name === 'open');
+    assert.equal(opens.length, 5);
+    assert.ok(opens.every((s) => roleOf(s.agent) === 'worker'));
     const refused = spans.find((s) => s.kind === 'tool' && s.name === 'run_js');
-    assert.deepEqual([refused?.agent, refused?.status], ['Dune 9:30p', 'blocked']);
+    assert.deepEqual([refused?.agent, refused?.status], [`${ROOT}/dune-lead/dune-9-30p`, 'blocked']);
+    const searched = spans.find((s) => s.kind === 'tool' && s.name === 'type' && s.agent.endsWith('hexed-8-15p'));
+    assert.deepEqual([searched?.attrs.label, searched?.attrs.effect, searched?.attrs.job], ['type e2 (textbox "Search"): ok.', 'navigated', 'worker']);
     assert.ok(summary);
-    assert.deepEqual([summary.agents, summary.status, summary.scripts], [6, 'done', 1]);
+    assert.deepEqual([summary.agents, summary.status, summary.scripts, summary.llmCalls], [8, 'done', 1, 28]);
     assert.ok(summary.costUsd > 0);
-    assert.match(report, /task Dune 9:30p .*\[worker\]/);
+    assert.match(report, /task dune-9-30p .*\[worker\]/);
     assert.match(report, /^Agents:$/m);
+    assert.match(report, /^ {6}worker +dune-9-30p +\S+ {2}4 turns {2}4 model calls {2}3 actions/m);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

@@ -95,7 +95,7 @@ function renderAgents(spans: SpanRecord[]): string[] {
     const sum = (f: (s: SpanRecord) => number) => llm.reduce((n, s) => n + f(s), 0);
     const priced = llm.every((s) => s.costUsd !== null);
     const level = Number(agent.attrs.level ?? 1);
-    return `  ${'  '.repeat(Math.max(0, level - 1))}${String(agent.attrs.role ?? 'agent').padEnd(12)} ${cut(agent.agent, 28).padEnd(28)} ${fmtMs(agent.durationMs).padStart(7)}  ${own.filter((s) => s.kind === 'turn').length} turns  ${llm.length} model calls  ${own.filter((s) => s.kind === 'tool').length} actions  in ${fmtTok(sum((s) => s.tokens?.input ?? 0))} cached ${fmtTok(sum((s) => s.tokens?.cacheRead ?? 0))} out ${fmtTok(sum((s) => s.tokens?.output ?? 0))}  ${llm.length === 0 ? '' : priced ? fmtUsd(sum((s) => s.costUsd ?? 0)) : `${fmtUsd(sum((s) => s.costUsd ?? 0))} + unpriced`}`.trimEnd();
+    return `  ${'  '.repeat(Math.max(0, level - 1))}${String(agent.attrs.role ?? 'agent').padEnd(12)} ${cut(agent.name, 28).padEnd(28)} ${fmtMs(agent.durationMs).padStart(7)}  ${own.filter((s) => s.kind === 'turn').length} turns  ${llm.length} model calls  ${own.filter((s) => s.kind === 'tool').length} actions  in ${fmtTok(sum((s) => s.tokens?.input ?? 0))} cached ${fmtTok(sum((s) => s.tokens?.cacheRead ?? 0))} out ${fmtTok(sum((s) => s.tokens?.output ?? 0))}  ${llm.length === 0 ? '' : priced ? fmtUsd(sum((s) => s.costUsd ?? 0)) : `${fmtUsd(sum((s) => s.costUsd ?? 0))} + unpriced`}`.trimEnd();
   });
 }
 
@@ -155,7 +155,8 @@ export async function buildReport(store: TelemetryStore, target: string, opts: {
   lines.push(...renderTree(spans, Math.min(summary.startedAt, ...spans.map((s) => s.startedAt))), '');
   lines.push('Agents:', ...renderAgents(spans));
   const events = opts.events?.(traceId) ?? [];
-  if (events.length > 0) lines.push('', 'Checked against the event log:', ...renderCheck(spans, events));
+  // Only a task run by the first agent loop logged its model turns and actions as events to check against.
+  if (events.some((e) => e.type === 'step.model')) lines.push('', 'Checked against the event log:', ...renderCheck(spans, events));
   return lines.join('\n');
 }
 
