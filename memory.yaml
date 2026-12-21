@@ -20,6 +20,9 @@ next:
 
 done:
   - when: 2026-12-21
+    what: Panel and monitor reachable over the tailnet via tailscale serve on 8443 with BROWSY_PANEL_HOSTS
+    proof: test/panel.test.ts 9/9; curl through https://<tailnet name>:8443/monitor/api/traces gave 200, a foreign Host 403
+  - when: 2026-12-21
     what: Part D trial passed. Claude Code signed in inside a smol machine with only a placeholder token (bound to api.anthropic.com), reached the Notte test browser from inside, and wrote open_example for the-internet.herokuapp.com; Browsy's test passed 3/3, published on trial
     proof: job-21fbbcea in data/monitor; 299 s total, Claude Code 286 s, 9 turns, peak 439 MB of 2048, smol 4523 micro-dollars; its own estimate $0.22 (subscription)
   - when: 2026-12-21
@@ -98,6 +101,7 @@ blocked:
     needs: a key from the user's paid smol account
 
 decisions:
+  - (2026-12-21) The panel answers loopback plus BROWSY_PANEL_HOSTS (e.g. the Tailscale name); reach it with tailscale serve, tailnet only, never Funnel
   - (2026-12-21) Owner asked to push browsy-build to origin; main untouched, no PR yet
   - (2026-12-21) Work on branch browsy-build, never main. origin/main keeps the two pushed commits; not force-pushed
   - (2026-12-21) No budget caps on requests, agents, fixer or tool jobs; still stop a stuck agent; Budget type stays optional, absent means none

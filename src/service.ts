@@ -115,7 +115,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   );
   const judge = modelJudge((req) => router.complete(store.state().models.judge, req));
   const gateway = createGateway({ store, channel, control: runner, judge, router });
-  const panel = await startPanel({ store, control: runner, router, port: config.panelPort, monitor: monitor.api });
+  const panel = await startPanel({ store, control: runner, router, port: config.panelPort, trustedHosts: config.panelHosts, monitor: monitor.api });
 
   // BROWSY_WATCH=on: the watch monitor reads each span as it lands and judges a task once its answer
   // has gone out; then the fixer takes each open flag of that task. Both work from their own queues,

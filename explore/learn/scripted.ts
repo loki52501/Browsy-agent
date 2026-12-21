@@ -115,6 +115,7 @@ export async function learnRun(dataDir: string, opts: { panelPort?: number } = {
       BROWSY_DATA_DIR: dataDir,
       BROWSY_PANEL_PORT: String(opts.panelPort ?? 0),
       BROWSY_WATCH: 'on',
+      BROWSY_PANEL_HOSTS: process.env.BROWSY_PANEL_HOSTS,
     },
     (line) => void log.push(line),
   );

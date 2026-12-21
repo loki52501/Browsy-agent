@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { request } from 'node:http';
 import assert from 'node:assert/strict';
 import { startPanel } from '../src/panel/server.ts';
 import { openStore } from '../src/store.ts';
@@ -24,12 +25,12 @@ function seed(store: EventStore): void {
   store.append({ type: 'task.started', taskId: T1 });
 }
 
-async function panel(t: { after(fn: () => Promise<void>): void }) {
+async function panel(t: { after(fn: () => Promise<void>): void }, trustedHosts?: string[]) {
   const store = openStore({ defaults: DEFAULTS });
   seed(store);
   const stops: TaskId[] = [];
   const control: TaskControl = { start() {}, deliver() {}, stop: (id) => stops.push(id) };
-  const server = await startPanel({ store, control, router: ROUTER, port: 0 });
+  const server = await startPanel({ store, control, router: ROUTER, port: 0, trustedHosts });
   t.after(() => server.close());
   return { store, stops, url: server.url };
 }
@@ -161,4 +162,24 @@ test('a write from another site is refused', async (t) => {
   const res = await post(url + '/api/tasks/t1/stop', undefined, { origin: 'https://evil.example' });
   assert.equal(res.status, 403);
   assert.deepEqual(stops, []);
+});
+
+/** GETs a path with a chosen Host header, as a proxy such as tailscale serve sends it. */
+function getAs(url: string, path: string, host: string): Promise<number> {
+  return new Promise((done, fail) => {
+    const req = request(url + path, { headers: { host } }, (res) => {
+      res.resume();
+      done(res.statusCode ?? 0);
+    });
+    req.on('error', fail);
+    req.end();
+  });
+}
+
+test('a foreign Host is refused unless it is a trusted proxy name', async (t) => {
+  const plain = await panel(t);
+  assert.equal(await getAs(plain.url, '/api/state', 'box.tailnet.ts.net'), 403);
+  const proxied = await panel(t, ['box.tailnet.ts.net']);
+  assert.equal(await getAs(proxied.url, '/api/state', 'Box.Tailnet.ts.net:8443'), 200);
+  assert.equal(await getAs(proxied.url, '/api/state', 'evil.example'), 403);
 });

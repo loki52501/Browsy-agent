@@ -6,6 +6,8 @@ export type Config = {
   /** Empty means pairing mode: the bot only tells a chat its id. */
   allowedChatIds: number[];
   panelPort: number;
+  /** Host names the panel also answers to besides loopback, such as a Tailscale name. */
+  panelHosts?: string[];
   dataDir: string;
   browser: { kind: 'local'; headless: boolean } | { kind: 'notte'; apiKey: string };
   defaults: Record<Role, ModelChoice>;
@@ -77,6 +79,7 @@ export function readConfig(env: Env, endpoints: EndpointInfo[]): Config {
     telegramBaseUrl: env.BROWSY_TELEGRAM_BASE_URL || undefined,
     allowedChatIds,
     panelPort: env.BROWSY_PANEL_PORT === '0' ? 0 : positiveInt(env.BROWSY_PANEL_PORT, 4317),
+    panelHosts: (env.BROWSY_PANEL_HOSTS ?? '').split(',').map((name) => name.trim().toLowerCase()).filter(Boolean),
     dataDir: env.BROWSY_DATA_DIR || 'data',
     browser: wantsNotte
       ? { kind: 'notte', apiKey: env.NOTTE_API_KEY ?? '' }

@@ -52,6 +52,8 @@ export async function startPanel(opts: {
   router: Pick<ModelRouter, 'endpoints'>;
   port: number;
   host?: string;
+  /** Host names to answer besides loopback, for a proxy on the same machine such as tailscale serve. */
+  trustedHosts?: string[];
   /** CATScan's read API, served under /monitor/api. */
   monitor?: MonitorApi;
   /** The folder of CATScan's built screens, served at /monitor. Default web/dist. */
@@ -73,7 +75,7 @@ export async function startPanel(opts: {
     if (req.method !== 'GET' && origin !== undefined && hostOf(origin) !== req.headers.host) return false;
     if (!LOOPBACK_HOSTS.includes(host)) return true;
     const name = (req.headers.host ?? '').replace(/:\d+$/, '');
-    return LOOPBACK_HOSTS.includes(name);
+    return LOOPBACK_HOSTS.includes(name) || (opts.trustedHosts ?? []).includes(name.toLowerCase());
   }
 
   function stream(req: IncomingMessage, res: ServerResponse, url: URL): void {
