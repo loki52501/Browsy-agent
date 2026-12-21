@@ -8,9 +8,9 @@ project: Browsy
 updated: 2026-12-21T03:22:00-08:00
 
 now:
-  task: none
-  step: none
-  started: null
+  task: Build day (owner's plan of 2026-12-21) steps 0-3; contracts frozen, step 1 six builders running
+  step: step 1, builders in worktrees off browsy-build; web/ builder works in the main checkout
+  started: 2026-12-21
 
 next:
   - Port CATScan's Traces and Trace screens into web/ (React, own package), served by the panel at /monitor
@@ -50,6 +50,12 @@ blocked:
     needs: a key from the user's paid smol account
 
 decisions:
+  - (2026-12-21) Work on branch browsy-build, never main. origin/main keeps the two pushed commits; not force-pushed
+  - (2026-12-21) No budget caps on requests, agents, fixer or tool jobs; still stop a stuck agent; Budget type stays optional, absent means none
+  - (2026-12-21) Never commit a literal shaped like a real key or token, even in a test
+  - (2026-12-21) Frozen class shapes live at the end of src/contracts.ts; slice-1 shapes stay until step 2 wiring replaces runTask
+  - (2026-12-21) Builders run on the strongest model (Fable 5.2) at high effort, per the owner
+  - (2026-12-21) src/browser belongs to the src/tools builder (browser tools need new CDP actions)
   # Only what changes how code is written. Full list: the two boards and docs/next-session-prompt.md.
   - Always stop for paying and for typing a password; otherwise the model judges what needs the user
   - Code actions are 5 lines at most; learned tools may be longer but must implement the Tool interface

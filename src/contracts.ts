@@ -201,6 +201,8 @@ export type Inbound = {
   messageId: number;
   text: string;
   replyToMessageId?: number;
+  /** A file the person attached, already saved. */
+  file?: ReceivedFile;
 };
 
 export interface Channel {
@@ -262,4 +264,329 @@ export interface TaskControl {
   start(taskId: TaskId): void;
   deliver(taskId: TaskId, text: string): void;
   stop(taskId: TaskId): void;
+}
+
+// =====================================================================
+// Frozen shapes for the class board, sections 4 and 5 (frozen 2026-12-21).
+// Builders implement these; changing one needs the lead's say-so.
+// =====================================================================
+
+export type SessionId = string & { readonly __brand: 'SessionId' };
+export type ToolVersionId = string & { readonly __brand: 'ToolVersionId' };
+export type FlagId = string & { readonly __brand: 'FlagId' };
+export type FixId = string & { readonly __brand: 'FixId' };
+
+/** The three uses of one Agent class. A level is a different set of tools, nothing more. */
+export type Level = 'orchestrator' | 'subordinate' | 'worker';
+export const LEVELS: readonly Level[] = ['orchestrator', 'subordinate', 'worker'];
+
+/** Only set when the owner asks for one. Absent means no limit. */
+export type Budget = { tokens?: number; costUsd?: number; steps?: number; ms?: number };
+
+export type Usage = { input: number; output: number; cached?: number; costUsd: number; ms: number };
+
+// ---------- items: what a session holds and a model reads ----------
+
+export type Item =
+  | { kind: 'message'; role: 'user' | 'assistant'; text: string; at: number }
+  /** Provider-opaque reasoning, passed back to the same provider untouched. */
+  | { kind: 'reasoning'; provider: string; sealed: unknown; at: number }
+  | { kind: 'tool_call'; id: string; name: string; args: Record<string, unknown>; at: number }
+  | { kind: 'tool_result'; callId: string; result: ToolResult; at: number }
+  | { kind: 'summary'; text: string; replaces: number; at: number };
+
+// ---------- Tool ----------
+
+export type ToolFamily = 'browser' | 'team' | 'you' | 'reading' | 'learned' | 'code';
+/** Everywhere, one site (host), or a kind of site such as 'flights'. */
+export type ToolScope = { kind: 'everywhere' } | { kind: 'site'; host: string } | { kind: 'kind'; siteKind: string };
+
+/** A browser target: an element ref from the latest read, or a point in CSS pixels. */
+export type Target = { ref: string } | { x: number; y: number };
+
+/** Why a tool stopped for the person. Paying and passwords are decided in the tool, never in a prompt. */
+export type StopReason = 'paying' | 'password' | 'needs_yes' | 'question';
+
+export type ToolResult =
+  | { kind: 'ok'; output: string; changed?: string; data?: unknown }
+  | { kind: 'error'; errorClass: string; message: string }
+  /** The tool would pay, type a password, or needs a yes: nothing was done. */
+  | { kind: 'needs_you'; reason: StopReason; question: string; actionId: string }
+  /** Answers later (a started agent, a long job): wait on `handle`. */
+  | { kind: 'later'; handle: string };
+
+export type CheckResult = { ok: true } | { ok: false; message: string };
+
+/** What a tool may use while it runs. Supplied by the session; telemetry is wrapped around it. */
+export type ToolContext = {
+  session: SessionId;
+  path: string;
+  level: Level;
+  signal: AbortSignal;
+  /** The worker's browser; absent for levels and tools that have none. */
+  browser?: BrowserSession;
+  /** Set when the person said yes to this exact action (see Session.approve). */
+  approved?: string;
+};
+
+export interface Tool<A extends Record<string, unknown> = Record<string, unknown>> {
+  readonly name: string;
+  readonly description: string;
+  /** JSON schema of the arguments. */
+  readonly inputs: Record<string, unknown>;
+  readonly family: ToolFamily;
+  readonly levels: readonly Level[];
+  readonly scope: ToolScope;
+  readonly needsYes: boolean;
+  readonly answersLater: boolean;
+  /** Valid inputs, allowed at this level, a code action within 5 lines. Pure: does nothing. */
+  check(args: A, ctx: Pick<ToolContext, 'level'>): CheckResult;
+  run(args: A, ctx: ToolContext): Promise<ToolResult>;
+}
+
+export interface ToolRegistry {
+  add(tool: Tool): void;
+  get(name: string): Tool | undefined;
+  /** The tools a level may use on a site, learned tools for that site included. */
+  forLevel(level: Level, site?: string): Tool[];
+}
+
+// ---------- Model ----------
+
+export type ModelKind = 'claude' | 'openai' | 'chat';
+
+export type ModelSupports = { steering: boolean; answerLaterTools: boolean; ownBrowserTools: boolean };
+
+export type CompleteRequest = {
+  instructions: string;
+  items: Item[];
+  tools: Tool[];
+  /** JSON schema of the final answer, when the agent has an output shape. */
+  output?: Record<string, unknown>;
+  signal?: AbortSignal;
+};
+
+export type CompleteReply = {
+  /** New items: assistant messages, reasoning, tool calls. Tool calls use our tool names. */
+  items: Item[];
+  usage: Usage;
+  stop: 'end' | 'tool' | 'length';
+};
+
+export interface Model {
+  readonly name: string;
+  readonly kind: ModelKind;
+  readonly contextTokens: number;
+  /** USD per million tokens. */
+  readonly price: { input: number; output: number; cached?: number };
+  readonly supports: ModelSupports;
+  complete(req: CompleteRequest): Promise<CompleteReply>;
+  /** The provider's own tool form (Claude browser toolset, OpenAI functions or computer tool, plain functions). */
+  present(tools: Tool[]): unknown[];
+  /** Shorter items that keep what the next turn needs. */
+  compact(items: Item[]): Promise<Item[]>;
+}
+
+// ---------- Outcome (the checker) ----------
+
+export type Verdict = { verdict: 'pass' | 'needs_revision'; feedback: string };
+
+/** What the checker sees: the request, the answer, and the final page read fresh. Never the agent's reasoning. */
+export type FinishedTurn = { request: string; answer: string; page?: Observation };
+
+export interface Outcome {
+  readonly rubric: string;
+  /** 1 to 10. */
+  readonly maxTries: number;
+  evaluate(turn: FinishedTurn): Promise<Verdict>;
+}
+
+// ---------- Agent and Session ----------
+
+export type TeamSetting = { on: false } | { on: true; atOnce: number };
+
+export type AgentSpec = {
+  name: string;
+  level: Level;
+  instructions: string;
+  model: Model;
+  tools: Tool[];
+  /** Instructions loaded when needed, by name. */
+  skills?: Record<string, string>;
+  output?: Record<string, unknown>;
+  team: TeamSetting;
+  budget?: Budget;
+};
+
+export type SessionStatus = 'idle' | 'working' | 'needs_you' | 'done' | 'failed' | 'stopped';
+
+export type PendingAction = { id: string; tool: string; args: Record<string, unknown>; reason: StopReason; question: string };
+
+export type Turn = { n: number; items: Item[]; startedAt: number; endedAt?: number };
+
+export type SessionResult =
+  | { kind: 'done'; answer: string; data?: unknown }
+  | { kind: 'needs_you'; question: string }
+  | { kind: 'failed'; error: string }
+  | { kind: 'stopped'; by: 'you' | 'stuck' };
+
+export type SessionEvent =
+  | { type: 'status'; session: SessionId; status: SessionStatus }
+  | { type: 'item'; session: SessionId; item: Item }
+  | { type: 'child'; session: SessionId; child: SessionId; path: string }
+  | { type: 'waiting'; session: SessionId; action: PendingAction }
+  | { type: 'verdict'; session: SessionId; verdict: Verdict; try: number }
+  | { type: 'warning'; session: SessionId; note: string }
+  | { type: 'ended'; session: SessionId; result: SessionResult };
+
+export interface Session {
+  readonly id: SessionId;
+  readonly parent?: SessionId;
+  /** Like /root/dune/seats-3pm. */
+  readonly path: string;
+  readonly level: Level;
+  status(): SessionStatus;
+  turns(): Turn[];
+  waiting(): PendingAction[];
+  usage(): Usage;
+  /** Steers a working session; starts a turn on an idle one. */
+  send(message: string): void;
+  cancel(): void;
+  approve(actionId: string): void;
+  reject(actionId: string, why?: string): void;
+  setOutcome(outcome: Outcome): void;
+  /** Replays past events, then follows new ones until the session ends. */
+  events(): AsyncIterable<SessionEvent>;
+  items(): Item[];
+  /** Resolves when the current turn ends. */
+  result(): Promise<SessionResult>;
+}
+
+export type StartOptions = { parent?: Session; slug?: string; signal?: AbortSignal; browser?: BrowserProvider };
+
+export interface Agent {
+  readonly spec: AgentSpec;
+  start(input: string, opts?: StartOptions): Session;
+  /** This agent as a tool another agent can call (answers later). */
+  asTool(): Tool;
+}
+
+// ---------- memory ----------
+
+export interface TaskMemory {
+  items(): Item[];
+  append(item: Item): void;
+  /** The items that fit in `limitTokens`, newest kept, summary first. */
+  forModel(limitTokens: number): Item[];
+  compact(model: Model): Promise<void>;
+}
+
+export type UserProfile = { chatId: number; name?: string; callMe?: string };
+export type Note = { path: string; content: string; revision: number; updatedAt: number };
+export type HistoryHit = { session: SessionId; item: number; snippet: string };
+
+export interface UserMemory {
+  getProfile(): Promise<UserProfile>;
+  setProfile(patch: Partial<Omit<UserProfile, 'chatId'>>): Promise<UserProfile>;
+  preferences(): Promise<Record<string, unknown>>;
+  setPreference(key: string, value: unknown): Promise<void>;
+  /** Plain text match. Search by meaning is a later slice. */
+  searchNotes(query: string): Promise<Note[]>;
+  readNote(path: string): Promise<Note | undefined>;
+  writeNote(path: string, content: string): Promise<Note>;
+  searchHistory(query: string): Promise<HistoryHit[]>;
+  forget(target: { note: string } | { preference: string }): Promise<void>;
+}
+
+/** A file the person sent. `path` is where it was saved; the agent reads it with a reading tool. */
+export type ReceivedFile = { name: string; mime: string; bytes: number; path: string };
+
+// ---------- watch and fix ----------
+
+export type FlagKind = 'stall' | 'loop' | 'over_baseline' | 'failed_check' | 'your_correction' | 'error';
+export type Flag = {
+  id: FlagId;
+  task: TaskId;
+  site?: string;
+  kind: FlagKind;
+  severity: 'low' | 'medium' | 'high';
+  /** Span ids that show it. */
+  evidence: string[];
+  status: 'open' | 'fixing' | 'fixed' | 'dismissed';
+  at: number;
+};
+
+export type FixKind = 'site_note' | 'learned_tool' | 'bug_report';
+export type Fix = {
+  id: FixId;
+  flag: FlagId;
+  kind: FixKind;
+  /** What went wrong, in plain words. */
+  what: string;
+  change: string;
+  status: 'proposed' | 'testing' | 'accepted' | 'rejected';
+};
+
+export type ToolStatus = 'draft' | 'trial' | 'trusted' | 'retired';
+/** One immutable version of a learned tool. A tool is never edited in place: a change is a new version. */
+export type ToolVersion = {
+  id: ToolVersionId;
+  name: string;
+  version: number;
+  scope: ToolScope;
+  description: string;
+  inputs: Record<string, unknown>;
+  /** Source of a module whose default export implements Tool. */
+  code: string;
+  test: ToolTestSpec;
+  status: ToolStatus;
+  score: { uses: number; passed: number };
+  on: boolean;
+  from: { fix?: FixId; trace?: string };
+  createdAt: number;
+};
+
+export type ToolTestSpec = { startUrl: string; inputs: Record<string, unknown>; success: string };
+export type ToolTestRun = { n: number; passed: boolean; detail: string; ms: number };
+
+export interface ToolTest {
+  readonly version: ToolVersion;
+  /** Refuses paying, passwords, sending, deleting and other sites, read from the code. */
+  safetyCheck(code: string): CheckResult;
+  /** Three runs, each in a fresh browser. */
+  run(): Promise<ToolTestRun[]>;
+  verdict(runs: ToolTestRun[]): 'pass' | 'fail';
+}
+
+export type SiteNote = { site: string; text: string; from?: FixId; at: number };
+
+export interface ToolLibrary {
+  /** Tools on and not retired, and notes, for the next agent on this site. */
+  forSite(site: string, siteKind?: string): Promise<{ tools: ToolVersion[]; notes: SiteNote[] }>;
+  publish(version: Omit<ToolVersion, 'id' | 'version' | 'score' | 'createdAt'>): Promise<ToolVersion>;
+  setStatus(id: ToolVersionId, status: ToolStatus): Promise<void>;
+  retire(name: string): Promise<void>;
+  record(id: ToolVersionId, passed: boolean): Promise<void>;
+  setOn(target: { id: ToolVersionId } | 'all', on: boolean): Promise<void>;
+  addNote(note: SiteNote): Promise<void>;
+}
+
+export type TraceFilter = { site?: string; since?: number; status?: string; limit?: number };
+
+export interface TraceSource {
+  readonly kind: 'catscan' | 'traceroot';
+  getTrace(task: TaskId): Promise<unknown>;
+  getPayload(span: string): Promise<unknown>;
+  search(filter: TraceFilter): Promise<unknown[]>;
+  findings(since: number): Promise<Flag[]>;
+}
+
+export type Baseline = { site: string; job: string; steps: number; tokens: number; ms: number; runs: number };
+
+export interface Monitor {
+  watch(span: unknown): void;
+  judge(task: TaskId): Promise<Flag[]>;
+  raise(flag: Flag): void;
+  warn(session: SessionId, note: string): void;
+  flags(): Flag[];
 }
