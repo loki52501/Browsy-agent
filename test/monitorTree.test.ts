@@ -197,7 +197,10 @@ describe('the agent tree', () => {
     await runTask(traceTaskDeps({ task: t, complete: (req) => router.complete(t.model, req), browser: monitor.browser(fakeBrowser()), emit: (e) => void events.push(e), inbox: answers(), signal: new AbortController().signal, maxSteps: 10, contextTokens: 100_000 }, monitor.telemetry));
     await monitor.flush();
     const spans = await monitor.store.listSpans('look');
-    const tools = spans.filter((s) => s.kind === 'tool').sort((a, b) => a.startedAt - b.startedAt);
+    // Order by turn: refusals start within the same millisecond, so start times can tie.
+    const turnOf = (s: (typeof spans)[number]) => Number(spans.find((p) => p.spanId === s.parentSpanId)?.name.replace('turn ', ''));
+    const tools = spans.filter((s) => s.kind === 'tool').sort((a, b) => turnOf(a) - turnOf(b));
+    assert.ok(tools.every((s) => Number.isInteger(turnOf(s))));
     assert.deepEqual(
       tools.map((s) => [s.name, s.status, s.attrs.effect ?? null, s.attrs.ok ?? null, s.attrs.errorClass ?? null]),
       [
