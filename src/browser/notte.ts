@@ -1,5 +1,5 @@
 // Notte cloud browsers over the REST API at https://api.notte.cc (docs: Sessions API, CDP and Playwright).
-import type { BrowserProvider } from '../contracts.ts';
+import type { PageProvider } from './page.ts';
 import { cdpSession } from './session.ts';
 
 const POINTER_COLOR = '#7F77DD';
@@ -9,7 +9,7 @@ const excerpt = (text: string, secret: string): string => {
   return (secret ? flat.split(secret).join('***') : flat).slice(0, 200);
 };
 
-export function notteBrowser(opts: { apiKey: string; baseUrl?: string; pointer?: boolean; proxies?: boolean; onSession?: (sessionId: string) => void }): BrowserProvider {
+export function notteBrowser(opts: { apiKey: string; baseUrl?: string; pointer?: boolean; proxies?: boolean; onSession?: (sessionId: string) => void }): PageProvider {
   const base = (opts.baseUrl ?? 'https://api.notte.cc').replace(/\/+$/, '');
   const auth = { authorization: `Bearer ${opts.apiKey}` };
   return {

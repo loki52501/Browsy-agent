@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { BrowserProvider } from '../contracts.ts';
+import type { PageProvider } from './page.ts';
 import { cdpSession } from './session.ts';
 
 const READY_TIMEOUT_MS = 20_000;
@@ -140,7 +140,7 @@ export async function launchChrome(
 }
 
 /** The Chrome installed on this machine, one fresh profile per task. Headless unless told otherwise. */
-export function localChrome(opts: { executable?: string; headless?: boolean; tempDir?: string; pointer?: boolean } = {}): BrowserProvider {
+export function localChrome(opts: { executable?: string; headless?: boolean; tempDir?: string; pointer?: boolean } = {}): PageProvider {
   return {
     name: 'local-chrome',
     async open(signal?: AbortSignal, session?: { label?: string }) {
