@@ -5,20 +5,54 @@
 # changed project files without updating this file.
 
 project: Browsy
-updated: 2026-12-21T03:22:00-08:00
+updated: 2026-12-21T14:40:00Z
 
 now:
-  task: Build day (owner's plan of 2026-12-21) steps 0-3; contracts frozen, step 1 six builders running
-  step: step 1, builders in worktrees off browsy-build; web/ builder works in the main checkout
-  started: 2026-12-21
+  task: none
+  step: build day steps 0-2 done on browsy-build (446afaa); step 3 skipped; not pushed
+  started: null
 
 next:
-  - Port CATScan's Traces and Trace screens into web/ (React, own package), served by the panel at /monitor
-  - Build the Agent, Session, Tool, Memory and Model classes as drawn on the class board
-  - Build Monitor, Flag, Fixer, ToolSmith and ToolTest (watch-and-fix path)
-  - Trial then build tool jobs: Claude Code headless in a fresh smol machine, driven by a job queue
+  - Load learned tools into the registry (loadTool, ToolLibrary.forSite) and start Fixer and ToolSmith from monitor flags
+  - Try the real Telegram bot on the new service, and ClaudeModel live once the Anthropic limit resets (2027-01-01)
+  - Seat answers disagree between the two live runs (Dune row N, Hexed Metreon 2:30 PM); check against the site
+  - Step 3 trial once the owner's Claude sign-in token is in smol's secret store
+  - Owner to decide: push browsy-build and open a PR into main
 
 done:
+  - when: 2026-12-21
+    what: Step 2, service runs every request as a BrowsyAgent orchestrator with subordinates and workers; runTask deleted; scripted and live runs on the new classes (446afaa)
+    proof: npm test 378/378 three runs in a row plus my own run; scripted run checked on the Trace screen (scratchpad shots/step2-*.png); live three-film run on Notte with openai gpt-5.5, run 2 done in 619 s, 21 agents, $9.78, no block (explore/imax/out/2026-12-21T13-48-49-047Z-summary3.json)
+  - when: 2026-12-21
+    what: Step 1 builder 2, Tool registry (21 core tools), browser superset, paying and password stops in the tool, the three Cleartrip gaps (merged 4d2aa03)
+    proof: 19 tests on real pages in local Chrome; Cleartrip pop-up, icon names and click report measured on the real site; full suite 376/376 after all six merges
+  - when: 2026-12-21
+    what: Step 2 wiring notes from builder 2
+    proof: "coreRegistry({filesDir}) required; ctx.browser must come from cdpSession; codeRefusal/renderPage/renderChange duplicated from src/agent/tools.ts, delete the old ones when runTask goes; run_js is worker only"
+  - when: 2026-12-21
+    what: Step 1 builder 4, ChatModel, OpenAIModel (Responses API), ClaudeModel (browser toolset) and compaction (merged e645d35)
+    proof: 35 tests against a fake HTTP server; no live provider call yet. For the live run use ChatModel over the existing openai endpoint; Claude tab members off until tabs return browser_state
+  - when: 2026-12-21
+    what: Step 1 builder 3, Agent/Session state machine, team tool, Outcome checker (merged fc15a1d)
+    proof: npm test 322 pass 0 fail after merge; real-Chrome three-level run on the local site
+  - when: 2026-12-21
+    what: Step 2 wiring notes from builder 3
+    proof: "new BrowsyAgent(spec,{telemetry,members,outcome,memory}).start(input,{browser,signal,slug}); session records no llm spans, so wrap each Model's endpoint with monitor.router; no done/ask_user tool (answer = reply with no tool call; question = tool returning needs_you reason question); follow events() for workers' questions, use answer(actionId,text)"
+  - when: 2026-12-21
+    what: Step 1 builder 6, watch and fix (Monitor, ToolLibrary, ToolTest, Fixer, ToolSmith, CATScan TraceSource) (merged f6edf29); second flaky test (panelWeb prompt pick) fixed (dc344a9)
+    proof: npm test 283 pass 0 fail after merge; ToolTest 3/3 and 2/3 cases in real Chrome
+  - when: 2026-12-21
+    what: Step 1 wiring notes for step 2, kept here so they survive a restart
+    proof: "watch: tool spans must keep attrs.effect/ok/label/errorClass, add attrs.session and attrs.job; call monitor.judge after flush; load learned tools via loadTool. memory: pass filesDir to telegram; gateway drops empty-text file messages; nothing calls UserStore.remember yet"
+  - when: 2026-12-21
+    what: Flaky monitorTree test fixed at the root (tool spans ordered by turn; refusals tie on start time) (bfe9b06)
+    proof: 15 runs in a row, 0 failures; sort key asserted to be a turn number
+  - when: 2026-12-21
+    what: Step 1 builder 1, CATScan Traces and Trace screens in web/, served at /monitor (c29a697, 2e9f703)
+    proof: Trace screen of a scripted imax run checked in a real browser, light and dark (scratchpad shots/trace-*.png); 10 new tests; web build passes
+  - when: 2026-12-21
+    what: Step 1 builder 5, TaskMemory, UserMemory, name question, Telegram file receipt (merged 3813cc1)
+    proof: 40 new tests through public functions; fake Bot API server
   - when: 2026-12-21
     what: Repo pushed to github.com/loki52501/Browsy-agent; a token-shaped test fixture that tripped secret scanning replaced
     proof: commit on main; Telegram answers 401 for the old fixture value
@@ -42,6 +76,8 @@ done:
     proof: npm test
 
 blocked:
+  - what: Step 3 (Claude Code in smol trial) skipped, per the owner's rule
+    needs: the owner's Claude sign-in token stored in smol's secret store (GET /v1/credentials returned [] at 11:50 UTC 2026-12-21)
   - what: Anthropic API key is over its spend limit until 2027-01-01
     needs: the user to raise the limit; use the OpenAI endpoint meanwhile
   - what: TraceRoot detectors and labels
@@ -55,6 +91,7 @@ decisions:
   - (2026-12-21) Never commit a literal shaped like a real key or token, even in a test
   - (2026-12-21) Frozen class shapes live at the end of src/contracts.ts; slice-1 shapes stay until step 2 wiring replaces runTask
   - (2026-12-21) Builders run on the strongest model (Fable 5.2) at high effort, per the owner
+  - (2026-12-21) Builders run as six parallel Agent calls, not one Workflow: a workflow runs only 2 agents at a time
   - (2026-12-21) src/browser belongs to the src/tools builder (browser tools need new CDP actions)
   # Only what changes how code is written. Full list: the two boards and docs/next-session-prompt.md.
   - Always stop for paying and for typing a password; otherwise the model judges what needs the user
