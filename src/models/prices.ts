@@ -3,6 +3,7 @@
 //   https://platform.openai.com/docs/pricing.md
 // A request over a provider's long-context threshold (GPT-5.5 over 272K, Claude Haiku 5.5 over 100K) is
 // billed higher than a Model's one price says.
+import type { PriceTable } from '../monitor/prices.ts';
 import { priceFor } from '../monitor/pricing.ts';
 import type { Price } from './items.ts';
 
@@ -16,6 +17,11 @@ const OPENAI_PRICES: Readonly<Record<string, Price>> = {
   'gpt-5.4': { input: 2.5, output: 15, cached: 0.25 },
   'gpt-5.4-mini': { input: 0.75, output: 4.5, cached: 0.075 },
 };
+
+/** The OpenAI list prices in the monitor's shape, so CATScan can cost the calls of a model priced here. */
+export const OPENAI_PRICE_TABLE: PriceTable = Object.fromEntries(
+  Object.entries(OPENAI_PRICES).map(([model, price]) => [model, { pricing: { inputPerMTok: price.input, outputPerMTok: price.output, cacheReadPerMTok: price.cached ?? null } }]),
+);
 
 /** The list price of a model this file knows, Claude or OpenAI. */
 export function knownPrice(model: string): Price | undefined {

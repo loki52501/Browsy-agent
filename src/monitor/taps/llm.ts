@@ -2,7 +2,7 @@
 // with the model and endpoint, the token counts, cost, stop reason and the shape of the prompt. The
 // prompt and reply go to the payload; the system prompt and tools are shared blobs. Ported from
 // CATScan's TracedLlm; Browsy's router has no purpose field, so the judge's forced tool names it.
-import type { ModelChoice, ModelReply, ModelRequest, ModelRouter } from '../../contracts.ts';
+import type { Model, ModelChoice, ModelReply, ModelRequest, ModelRouter } from '../../contracts.ts';
 import { toolChoiceOf } from '../../models/http.ts';
 import type { SpanTokens } from '../model.ts';
 import type { Telemetry } from '../Telemetry.ts';
@@ -45,5 +45,37 @@ export function traceRouter<R extends Pick<ModelRouter, 'complete'>>(router: R, 
         return reply;
       });
     },
+  };
+}
+
+/**
+ * The same span for a Model that makes its own requests (ClaudeModel), where no router sits in between.
+ * A request the model makes while compacting is inside a `compact` span, which has no tokens of its own.
+ */
+export function traceModel(model: Model, telemetry: Telemetry, providerId: string): Model {
+  const start = (name: string, attrs: Record<string, number>) => ({ kind: 'llm' as const, name, model: model.name, attrs });
+  return {
+    name: model.name,
+    kind: model.kind,
+    contextTokens: model.contextTokens,
+    price: model.price,
+    supports: model.supports,
+    present: (tools) => model.present(tools),
+    compact: (items) =>
+      telemetry.span(start('compact', { items: items.length }), async (span) => {
+        span.update({ providerId });
+        return model.compact(items);
+      }),
+    complete: (req) =>
+      telemetry.span(start('loop', { systemChars: req.instructions.length, items: req.items.length, tools: req.tools.length }), async (span) => {
+        span.update({ providerId });
+        const shared = { system: req.instructions, tools: model.present(req.tools) };
+        span.payload({ input: { items: req.items }, shared });
+        const reply = await model.complete(req);
+        span.update({ tokens: tokensOf(reply.usage) });
+        span.set({ stop: reply.stop, calls: reply.items.filter((item) => item.kind === 'tool_call').length });
+        span.payload({ input: { items: req.items }, output: { items: reply.items }, shared });
+        return reply;
+      }),
   };
 }

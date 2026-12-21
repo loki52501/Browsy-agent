@@ -3,18 +3,25 @@ import { createCrew } from './agent/crew.ts';
 import { createOutcome, DEFAULT_RUBRIC } from './agent/outcome.ts';
 import { localChrome } from './browser/local.ts';
 import { notteBrowser } from './browser/notte.ts';
+import { askName } from './channels/nameQuestion.ts';
 import { createTelegramChannel } from './channels/telegram.ts';
 import { readConfig } from './config.ts';
+import { TERMINAL } from './contracts.ts';
 import type { EventStore, Inbound, Model, ModelChoice, TaskId } from './contracts.ts';
 import { createGateway } from './gateway.ts';
+import { openUserMemory, type UserStore } from './memory/userMemory.ts';
 import { ChatModel } from './models/chatModel.ts';
-import { knownPrice } from './models/prices.ts';
+import { ClaudeModel } from './models/claudeModel.ts';
+import { knownPrice, OPENAI_PRICE_TABLE } from './models/prices.ts';
 import { createRouter, endpointOf, endpointsFromEnv, modelJudge } from './models/router.ts';
 import { createMonitor } from './monitor/index.ts';
 import { startPanel } from './panel/server.ts';
 import { createRunner } from './runner.ts';
 import { openStore } from './store.ts';
 import { coreRegistry } from './tools/index.ts';
+import { openBaselines } from './watch/baseline.ts';
+import { createWatchMonitor } from './watch/monitor.ts';
+import { catscanTraces } from './watch/traces.ts';
 
 export type Service = {
   panelUrl: string;
@@ -36,6 +43,7 @@ export async function startService(env: Record<string, string | undefined>, log:
     env,
     dataDir: config.dataDir,
     settings: () => ({ ...eventLog.state().models }),
+    prices: OPENAI_PRICE_TABLE,
     taskOf: (traceId) => {
       const task = eventLog.state().tasks.get(traceId as TaskId);
       return task ? { id: task.id, request: task.request, channel: task.channel.kind, status: task.status, createdAt: task.createdAt } : null;
@@ -47,17 +55,35 @@ export async function startService(env: Record<string, string | undefined>, log:
     config.browser.kind === 'notte'
       ? monitor.browser(notteBrowser({ apiKey: config.browser.apiKey, proxies: false, onSession: (sessionId) => monitor.telemetry.annotate({ sessionId }) }), { proxies: false })
       : monitor.browser(localChrome({ headless: config.browser.headless }), { headless: config.browser.headless });
-  // Each Model calls through the monitored router, so its calls are model spans with tokens and cost.
   const unpriced = new Set<string>();
-  const modelFor = (choice: ModelChoice): Model => {
-    const price = knownPrice(choice.model);
-    if (!price && !unpriced.has(choice.model)) {
-      unpriced.add(choice.model);
-      log(`No list price is known for model "${choice.model}": its sessions count tokens but no cost. Set MONITOR_PRICES to price it in CATScan.`);
+  const price = (model: string) => {
+    const listed = knownPrice(model);
+    if (!listed && !unpriced.has(model)) {
+      unpriced.add(model);
+      log(`No list price is known for model "${model}": its sessions count tokens but no cost. Set MONITOR_PRICES to price it in CATScan.`);
     }
-    return new ChatModel({ endpoint: endpointOf(router, choice.endpoint), model: choice.model, price: price ?? { input: 0, output: 0 } });
+    return listed ?? { input: 0, output: 0 };
   };
-  const tools = coreRegistry({ filesDir: join(config.dataDir, 'files') });
+  // Every model call is a model span with tokens and cost: a ChatModel calls through the monitored
+  // router, and a ClaudeModel, which makes its own requests, is wrapped itself.
+  const modelFor = (choice: ModelChoice): Model => {
+    const kind = models.endpoints().find((endpoint) => endpoint.name === choice.endpoint)?.kind;
+    if (kind === 'anthropic') {
+      const claude = new ClaudeModel({ apiKey: env.ANTHROPIC_API_KEY ?? '', baseUrl: env.BROWSY_ANTHROPIC_BASE_URL || undefined, model: choice.model, price: price(choice.model) });
+      return monitor.model(claude, choice.endpoint);
+    }
+    return new ChatModel({ endpoint: endpointOf(router, choice.endpoint), model: choice.model, price: price(choice.model) });
+  };
+
+  // Files the person sends are saved here, and only files in here can be read or uploaded by a tool.
+  const filesDir = join(config.dataDir, 'files');
+  const tools = coreRegistry({ filesDir });
+  const users = new Map<number, UserStore>();
+  const userOf = (chatId: number): UserStore => {
+    let user = users.get(chatId);
+    if (!user) users.set(chatId, (user = openUserMemory({ dataDir: config.dataDir, chatId })));
+    return user;
+  };
   const runner = createRunner({
     store,
     browser,
@@ -65,6 +91,8 @@ export async function startService(env: Record<string, string | undefined>, log:
     agent: (task) =>
       createCrew({ tools, model: modelFor(task.model), outcome: createOutcome({ rubric: DEFAULT_RUBRIC, model: modelFor(store.state().models.judge) }), telemetry: monitor.telemetry }),
     telemetry: monitor.telemetry,
+    // What was said and done goes into the person's history, which searchHistory reads.
+    onItem: (task, session, item) => void userOf(task.channel.chatId).remember(session, item).catch((err: unknown) => console.error(`Could not remember an item of task ${task.id}:`, err)),
   });
   runner.recover();
 
@@ -73,11 +101,46 @@ export async function startService(env: Record<string, string | undefined>, log:
       token: config.telegramToken,
       baseUrl: config.telegramBaseUrl,
       allowedChatIds: config.allowedChatIds.length > 0 ? config.allowedChatIds : undefined,
+      filesDir,
     }),
   );
   const judge = modelJudge((req) => router.complete(store.state().models.judge, req));
   const gateway = createGateway({ store, channel, control: runner, judge, router });
   const panel = await startPanel({ store, control: runner, router, port: config.panelPort, monitor: monitor.api });
+
+  // The watch monitor reads each span as it lands and judges a task once its answer has gone out.
+  // It works from its own queue, so nothing here waits on it, and what fails in it stays in it.
+  const stopWatching: (() => void)[] = [];
+  if (monitor.store) {
+    const watch = createWatchMonitor({
+      traces: catscanTraces(monitor.store),
+      baselines: openBaselines(join(config.dataDir, 'watch', 'baselines.jsonl')),
+      sessions: (id) => runner.session(id),
+      file: join(config.dataDir, 'watch', 'flags.jsonl'),
+    });
+    const judged = new Set<TaskId>();
+    stopWatching.push(
+      monitor.onSpan((span) => watch.watch(span)),
+      watch.onFlag((flag) => log(`Flag: ${flag.kind} (${flag.severity}) on task ${flag.task}${flag.site ? ` at ${flag.site}` : ''}.`)),
+      store.subscribe((event) => {
+        if (event.type !== 'channel.sent' || judged.has(event.taskId)) return;
+        const task = store.state().tasks.get(event.taskId);
+        if (!task || !TERMINAL.includes(task.status)) return;
+        judged.add(task.id);
+        void monitor
+          .flush()
+          .then(() => watch.judge(task.id))
+          .catch(() => undefined);
+      }),
+    );
+  }
+
+  /** A new person is asked what to call them before their first request runs. */
+  const handle = async (message: Inbound): Promise<void> => {
+    const named = await askName(userOf(message.channel.chatId), message);
+    if (named.reply !== undefined) await channel.send(message.channel, named.reply, { replyTo: message.messageId });
+    for (const inbound of named.handle) await gateway.handle(inbound);
+  };
 
   const paired = config.allowedChatIds.length > 0;
   const pairingReply = async (message: Inbound): Promise<void> => {
@@ -85,13 +148,13 @@ export async function startService(env: Record<string, string | undefined>, log:
     await channel.send(message.channel, `Your chat id is ${chatId}. Put TELEGRAM_ALLOWED_CHAT_IDS=${chatId} in .env and restart Browsy. Until then I take no tasks.`);
   };
   const abort = new AbortController();
-  const listening = channel.run(monitor.inbound(paired ? gateway.handle : pairingReply, store), abort.signal);
+  const listening = channel.run(monitor.inbound(paired ? handle : pairingReply, store), abort.signal);
 
   const chosen = store.state().models;
   log(`Browsy is running. Panel: ${panel.url}`);
   log(`Browser: ${browser.name}. Lead model: ${chosen.lead.endpoint}:${chosen.lead.model}. Judge model: ${chosen.judge.endpoint}:${chosen.judge.model}.`);
   log(paired ? 'Telegram: listening.' : 'Telegram: pairing mode. Message the bot to get your chat id.');
-  log(monitor.mode === 'on' ? `Monitoring: on. Read it at ${panel.url}/monitor/api or with: node scripts/monitor-report.ts last` : 'Monitoring: off (MONITOR=off).');
+  log(monitor.mode === 'on' ? `Monitoring: on. Read it at ${panel.url}/monitor or with: node scripts/monitor-report.ts last` : 'Monitoring: off (MONITOR=off).');
 
   return {
     panelUrl: panel.url,
@@ -103,6 +166,7 @@ export async function startService(env: Record<string, string | undefined>, log:
       abort.abort();
       await listening;
       gateway.dispose();
+      for (const stop of stopWatching) stop();
       await panel.close();
       await monitor.stop();
     },

@@ -9,6 +9,7 @@ import { BrowsyAgent } from '../src/agent/agent.ts';
 import { createCrew } from '../src/agent/crew.ts';
 import type { Action, BrowserProvider, Channel, ChannelRef, Inbound, ModelReply, ModelRequest, Observation, TaskId } from '../src/contracts.ts';
 import { createGateway } from '../src/gateway.ts';
+import { ClaudeModel } from '../src/models/claudeModel.ts';
 import { createRouter } from '../src/models/router.ts';
 import { createMonitor, type Monitor } from '../src/monitor/index.ts';
 import type { SpanRecord } from '../src/monitor/model.ts';
@@ -19,6 +20,7 @@ import { createRunner } from '../src/runner.ts';
 import { openStore } from '../src/store.ts';
 import { createRegistry } from '../src/tools/registry.ts';
 import { chatOn, clickTool, navigateTool, spec } from './agentKit.ts';
+import { fakeKey, fakeProvider } from './modelFake.ts';
 
 const dirs: string[] = [];
 after(() => {
@@ -178,6 +180,30 @@ describe('the agent tree', () => {
     assert.deepEqual([wait.parentSpanId, wait.layer], [turn1.spanId, 'owner']);
     assert.ok(wait.startedAt >= anomaly.startedAt);
     assert.equal(summarize({ traceId: session.id, spans, task: null, now: Date.now() }).anomalies, 1);
+  });
+});
+
+describe('a model that makes its own requests', () => {
+  test('ClaudeModel wrapped by the monitor: each call is a model span under the agent\'s turn, with tokens and cost', async () => {
+    const provider = await fakeProvider();
+    try {
+      const monitor = await monitorOn();
+      provider.reply({ content: [{ type: 'text', text: 'Row K is free.' }], stop_reason: 'end_turn', usage: { input_tokens: 200, cache_read_input_tokens: 1_000, output_tokens: 80 } });
+      const model = monitor.model(new ClaudeModel({ apiKey: fakeKey(), baseUrl: provider.base, model: 'claude-opus-5-5' }), 'anthropic');
+      const session = new BrowsyAgent(spec({ model }), { telemetry: monitor.telemetry }).start('check the 7pm show', { slug: 'seats' });
+      assert.deepEqual(await session.result(), { kind: 'done', answer: 'Row K is free.' });
+      await monitor.flush();
+
+      const spans = await monitor.store.listSpans(session.id);
+      const llm = byName(spans, 'llm', 'loop');
+      assert.deepEqual([llm.parentSpanId, llm.agent, llm.model, llm.providerId, llm.attrs.stop], [byName(spans, 'turn', 'turn 1').spanId, '/seats', 'claude-opus-5-5', 'anthropic', 'end']);
+      assert.deepEqual(llm.tokens, { input: 200, output: 80, cacheRead: 1_000, cacheWrite: 0 });
+      assert.ok(llm.costUsd !== null && llm.costUsd > 0);
+      const payload = await monitor.store.getPayload(llm.spanId);
+      assert.match(JSON.stringify(payload?.output), /Row K is free\./);
+    } finally {
+      provider.close();
+    }
   });
 });
 

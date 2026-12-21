@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
-import type { BrowserProvider, Channel, EventStore, Inbound, ModelRouter } from '../contracts.ts';
+import type { BrowserProvider, Channel, EventStore, Inbound, Model, ModelRouter } from '../contracts.ts';
 import { createMonitorApi, type MonitorApi } from './http/router.ts';
 import { LiveHub } from './liveHub.ts';
 import { MetricBuffer } from './metrics.ts';
@@ -20,8 +20,10 @@ import type { TelemetryStore } from './store/TelemetryStore.ts';
 import { Summarizer, type TaskInfo } from './summary.ts';
 import { traceBrowser } from './taps/browser.ts';
 import { traceChannel, traceInbound } from './taps/channel.ts';
-import { traceRouter } from './taps/llm.ts';
+import { traceModel, traceRouter } from './taps/llm.ts';
 import { traceEventStore } from './taps/store.ts';
+import type { SpanRecord } from './model.ts';
+import type { PriceTable } from './prices.ts';
 import { NOOP_TELEMETRY, type Attrs, type Telemetry } from './Telemetry.ts';
 import { Tracer, type PayloadMode } from './tracer.ts';
 
@@ -88,6 +90,8 @@ export interface MonitorOptions {
   taskOf?: (traceId: string) => TaskInfo | null;
   /** A store to use instead of the file or Postgres store (tests). */
   store?: TelemetryStore;
+  /** Prices for models the built-in table does not have. A built-in or MONITOR_PRICES entry wins over these. */
+  prices?: PriceTable;
 }
 
 export interface Monitor {
@@ -97,6 +101,8 @@ export interface Monitor {
   /** Where telemetry is kept; null when off. */
   readonly store: TelemetryStore | null;
   router<R extends Pick<ModelRouter, 'complete'>>(inner: R): R;
+  /** For a Model that makes its own requests, with no router in between: each call is a model span. */
+  model(inner: Model, providerId: string): Model;
   /** `attrs`: what the caller knows of the provider, such as whether proxies are on. */
   browser(inner: BrowserProvider, attrs?: Attrs): BrowserProvider;
   channel(inner: Channel): Channel;
@@ -106,6 +112,8 @@ export interface Monitor {
   events(inner: EventStore): EventStore;
   /** The read API and live feed, for /monitor/api on the panel. */
   api: MonitorApi;
+  /** Calls `listener` with each span as it is recorded. A listener that throws is ignored. Returns an unsubscribe function. */
+  onSpan(listener: (span: SpanRecord) => void): () => void;
   /** Writes everything queued: spans, metrics and summaries still waiting. */
   flush(): Promise<void>;
   /** Stops the timers, flushes (at most 2 s) and closes the store. */
@@ -126,17 +134,19 @@ export async function createMonitor(opts: MonitorOptions): Promise<Monitor> {
       telemetry: NOOP_TELEMETRY,
       store: null,
       router: (inner) => inner,
+      model: (inner) => inner,
       browser: (inner) => inner,
       channel: (inner) => inner,
       inbound: (handler) => handler,
       events: (inner) => inner,
       api: OFF_API,
+      onSpan: () => () => undefined,
       flush: async () => undefined,
       stop: async () => undefined,
     };
   }
 
-  const prices = pricesFromConfig(opts.env.MONITOR_PRICES);
+  const prices = { ...opts.prices, ...pricesFromConfig(opts.env.MONITOR_PRICES) };
   const databaseUrl = opts.env.DATABASE_URL?.trim();
   const storeName = opts.store ? 'custom' : databaseUrl ? 'postgres' : 'file';
   // Postgres only when asked for, so its optional driver is loaded only then.
@@ -146,6 +156,7 @@ export async function createMonitor(opts: MonitorOptions): Promise<Monitor> {
   const hub = new LiveHub();
   const startedAt = Date.now();
   metrics.add('monitor.started', 1, 1);
+  const listeners = new Set<(span: SpanRecord) => void>();
   const recorder = new Recorder({ write: (batch) => store.write(batch), metrics });
   const summarizer = new Summarizer({
     store,
@@ -171,6 +182,13 @@ export async function createMonitor(opts: MonitorOptions): Promise<Monitor> {
       recorder.push({ span, payload });
       summarizer.spanRecorded(span);
       hub.spanEnded(span);
+      for (const listener of listeners) {
+        try {
+          listener(span);
+        } catch {
+          // A watcher never fails the task whose span this is.
+        }
+      }
     },
     onStart: (span) => hub.spanStarted(span),
     onRootEnd: (traceId) => summarizer.rootEnded(traceId),
@@ -192,6 +210,7 @@ export async function createMonitor(opts: MonitorOptions): Promise<Monitor> {
     telemetry: tracer,
     store,
     router: (inner) => traceRouter(inner, tracer),
+    model: (inner, providerId) => traceModel(inner, tracer, providerId),
     browser: (inner, attrs) => traceBrowser(inner, tracer, attrs),
     channel: (inner) => traceChannel(inner, tracer),
     inbound: (handler, events) => traceInbound(handler, tracer, events),
@@ -206,6 +225,10 @@ export async function createMonitor(opts: MonitorOptions): Promise<Monitor> {
       recorder: () => ({ queued: recorder.queued, dropped: recorder.dropped }),
       taskOf: opts.taskOf,
     }),
+    onSpan(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
     flush,
     async stop() {
       stopSampler();
