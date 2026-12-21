@@ -5,7 +5,7 @@
 # changed project files without updating this file.
 
 project: Browsy
-updated: 2026-12-21T14:40:00Z
+updated: 2026-12-21T20:56:00Z
 
 now:
   task: none
@@ -16,10 +16,13 @@ next:
   - Load learned tools into the registry (loadTool, ToolLibrary.forSite) and start Fixer and ToolSmith from monitor flags
   - Try the real Telegram bot on the new service, and ClaudeModel live once the Anthropic limit resets (2027-01-01)
   - Seat answers disagree between the two live runs (Dune row N, Hexed Metreon 2:30 PM); check against the site
-  - Step 3 trial once the owner's Claude sign-in token is in smol's secret store
+  - Step 3 trial once the owner stores the token: node scripts/smol-credential.ts claude-oauth --env CLAUDE_CODE_OAUTH_TOKEN --host api.anthropic.com --host platform.claude.com
   - Owner to decide: push browsy-build and open a PR into main
 
 done:
+  - when: 2026-12-21
+    what: scripts/smol-credential.ts stores, lists and deletes smol credentials; value typed with echo off, never printed
+    proof: dummy credential stored through a pseudo-terminal, listed, deleted; value absent from all output
   - when: 2026-12-21
     what: Step 2, service runs every request as a BrowsyAgent orchestrator with subordinates and workers; runTask deleted; scripted and live runs on the new classes (446afaa)
     proof: npm test 378/378 three runs in a row plus my own run; scripted run checked on the Trace screen (scratchpad shots/step2-*.png); live three-film run on Notte with openai gpt-5.5, run 2 done in 619 s, 21 agents, $9.78, no block (explore/imax/out/2026-12-21T13-48-49-047Z-summary3.json)
