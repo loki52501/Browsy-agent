@@ -1,8 +1,12 @@
-// The monitoring panel: one HTML page plus a small JSON and Server-Sent Events API over the event store.
+// The monitoring panel: one HTML page plus a small JSON and Server-Sent Events API over the event store,
+// and CATScan's screens (the web/ package's build) at /monitor over its read API at /monitor/api.
 import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { extname, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isOpen, modelChange } from '../state.ts';
 import type { Event, EventStore, ModelRouter, TaskControl, TaskId } from '../contracts.ts';
 import type { MonitorApi } from '../monitor/http/router.ts';
@@ -14,6 +18,32 @@ const PAGE_HEADERS = {
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'",
 };
 
+/** The screens' build: scripts and styles from the panel itself, no inline script. */
+const SCREEN_HEADERS = {
+  'content-security-policy':
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'",
+  'x-content-type-options': 'nosniff',
+};
+
+const FILE_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+};
+
+const NOT_BUILT = `<!doctype html><meta charset="utf-8"><title>CATScan is not built</title>
+<body style="font: 14px system-ui, sans-serif; margin: 40px; max-width: 60ch">
+<h1 style="font-size: 18px">CATScan's screens are not built yet</h1>
+<p>Build them once, then reload this page. The service does not need a restart.</p>
+<pre style="background: #f3ede3; padding: 10px 12px">cd web &amp;&amp; npm install &amp;&amp; npm run build</pre>
+<p>The read API answers at <a href="/monitor/api/traces">/monitor/api/traces</a> meanwhile.</p>`;
+
 const LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '::1', '[::1]'];
 
 export async function startPanel(opts: {
@@ -24,9 +54,12 @@ export async function startPanel(opts: {
   host?: string;
   /** CATScan's read API, served under /monitor/api. */
   monitor?: MonitorApi;
+  /** The folder of CATScan's built screens, served at /monitor. Default web/dist. */
+  screens?: string;
 }): Promise<{ url: string; close(): Promise<void> }> {
   const { store, control, router } = opts;
   const host = opts.host ?? '127.0.0.1';
+  const screens = resolve(opts.screens ?? fileURLToPath(new URL('../../web/dist', import.meta.url)));
   const page = readFileSync(new URL('./panel.html', import.meta.url));
   const streams = new Set<ServerResponse>();
   let lastSeq = store.events().at(-1)?.seq ?? 0;
@@ -63,11 +96,38 @@ export async function startPanel(opts: {
     });
   }
 
+  /** A file of the screens' build; any other address under /monitor gets index.html, and the screens route it. */
+  async function screen(res: ServerResponse, path: string): Promise<void> {
+    let rel: string;
+    try {
+      rel = decodeURIComponent(path.slice('/monitor'.length));
+    } catch {
+      return json(res, 400, { error: 'Bad address.' });
+    }
+    const file = resolve(screens, `.${rel}`);
+    if (file !== screens && !file.startsWith(screens + sep)) return json(res, 404, { error: 'Not found.' });
+    // Built files carry a content hash in their name, so they never change; a missing one is a 404, not the page.
+    const asset = rel.startsWith('/assets/');
+    const body = await fileOrNull(file);
+    if (body) return sendScreen(res, file, body, asset);
+    if (asset) return json(res, 404, { error: 'Not found.' });
+    const index = await fileOrNull(resolve(screens, 'index.html'));
+    if (!index) {
+      res.writeHead(503, PAGE_HEADERS);
+      res.end(NOT_BUILT);
+      return;
+    }
+    sendScreen(res, 'index.html', index, false);
+  }
+
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!trusted(req)) return json(res, 403, { error: 'This request came from another site.' });
     const url = new URL(req.url ?? '/', 'http://panel');
     const path = url.pathname;
-    if (opts.monitor && (path === '/monitor/api' || path.startsWith('/monitor/api/'))) return opts.monitor(req, res, path.slice('/monitor/api'.length) || '/', url.searchParams);
+    if (path === '/monitor/api' || path.startsWith('/monitor/api/')) {
+      return opts.monitor ? opts.monitor(req, res, path.slice('/monitor/api'.length) || '/', url.searchParams) : json(res, 404, { error: 'Not found.' });
+    }
+    if (req.method === 'GET' && (path === '/monitor' || path.startsWith('/monitor/'))) return screen(res, path);
 
     if (req.method === 'GET') {
       if (path === '/') {
@@ -143,6 +203,24 @@ export async function startPanel(opts: {
 function json(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   res.end(JSON.stringify(body));
+}
+
+/** A file's bytes, or null when there is no file there (missing, or a folder). */
+async function fileOrNull(path: string): Promise<Buffer | null> {
+  try {
+    return await readFile(path);
+  } catch {
+    return null;
+  }
+}
+
+function sendScreen(res: ServerResponse, file: string, body: Buffer, immutable: boolean): void {
+  res.writeHead(200, {
+    ...SCREEN_HEADERS,
+    'content-type': FILE_TYPES[extname(file)] ?? 'application/octet-stream',
+    'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-store',
+  });
+  res.end(body);
 }
 
 function hostOf(origin: string): string | undefined {
