@@ -67,6 +67,8 @@ test('a three-level run is one trace: each agent a task span under the agent tha
   assert.deepEqual([started?.name, started?.agent, started?.status, started?.attrs.ok], ['team', '/root', 'ok', true]);
   const [clicked] = under(spans, under(spans, leaf, 'turn')[0]!, 'tool');
   assert.deepEqual([clicked?.name, clicked?.agent, clicked?.site, clicked?.attrs.effect, clicked?.attrs.step], ['click', '/root/dune/seats-3pm', 'shop.test', 'none', 1]);
+  // What the watch monitor reads off a step: what it did, whose session it was, and the kind of job.
+  assert.deepEqual([clicked?.attrs.ok, clicked?.attrs.label, clicked?.attrs.session, clicked?.attrs.job, leaf.attrs.job], [true, 'ok', leaf.attrs.taskId, 'worker', 'worker']);
 
   const summary = summarize({ traceId: root.id, spans, task: null, now: Date.now() });
   assert.deepEqual([summary.agents, summary.turns, summary.toolCalls, summary.status], [3, 8, 5, 'done']);
@@ -94,6 +96,9 @@ test('refused and unknown calls, a stop for the person and a cancel all show in 
   assert.deepEqual(row('fly'), ['error', 'There is no tool named "fly".']);
   assert.deepEqual(row('picky'), ['blocked', 'not like that']);
   assert.deepEqual(row('fail'), ['error', 'stale_ref: e9 is gone']);
+  const failed = tools.find((t) => t.name === 'fail');
+  assert.deepEqual([failed?.attrs.ok, failed?.attrs.errorClass, failed?.attrs.label], [false, 'stale_ref', 'e9 is gone']);
+  assert.ok(tools.every((t) => t.attrs.session === session.id && t.attrs.job === 'worker'), 'refused and unknown calls name their session too');
   assert.deepEqual(row('pay'), ['blocked', 'Pay $12?']);
   const wait = spans.find((s) => s.kind === 'wait');
   assert.deepEqual([wait?.name, wait?.layer], ['paying', 'owner']);

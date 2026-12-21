@@ -132,6 +132,12 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const LABEL_CHARS = 80;
+/** What a call did, in the tool's own first line: `click e12 (button "Count"): ok.` */
+const labelOf = (result: ToolResult): string | undefined => {
+  const said = result.kind === 'ok' ? result.output : result.kind === 'error' ? result.message : '';
+  return said.split('\n', 1)[0]?.trim().slice(0, LABEL_CHARS) || undefined;
+};
 const failure = (errorClass: string, message: string): Failure => ({ kind: 'error', errorClass, message });
 const userMessage = (text: string, at: number): Item => ({ kind: 'message', role: 'user', text, at });
 const sizeOf = (items: Item[]): number => JSON.stringify(items).length / CHARS_PER_TOKEN;
@@ -355,6 +361,11 @@ export class BrowsySession implements Session, TeamHost {
     this.append(item);
   }
 
+  /** On every tool span: the session a watcher can send a note to, and the kind of job its agent does. */
+  private who(): { session: SessionId; job: string } {
+    return { session: this.id, job: this.setup.spec.name };
+  }
+
   private warn(note: string): void {
     this.emit({ type: 'warning', session: this.id, note });
   }
@@ -424,7 +435,7 @@ export class BrowsySession implements Session, TeamHost {
 
   private async runTurn(turn: LiveTurn): Promise<void> {
     const { spec } = this.setup;
-    const start = { kind: 'task' as const, name: this.path.slice(this.path.lastIndexOf('/') + 1), agent: this.path, taskId: this.id, attrs: { model: spec.model.name, path: this.path } };
+    const start = { kind: 'task' as const, name: this.path.slice(this.path.lastIndexOf('/') + 1), agent: this.path, taskId: this.id, attrs: { model: spec.model.name, path: this.path, job: spec.name } };
     await this.telemetry.span(start, async (span) => {
       span.set({ role: this.level });
       const result = this.settle(turn, await this.drive(turn).catch((error): Ended => ({ kind: 'failed', error: messageOf(error) })));
@@ -513,7 +524,7 @@ export class BrowsySession implements Session, TeamHost {
   /** A call that never reached a tool: not a tool, or refused by the tool's own check. */
   private async refuse(turn: LiveTurn, call: ToolCallItem, status: 'error' | 'blocked', result: Failure, notes: string[]): Promise<ToolResult> {
     const at = this.now();
-    this.telemetry.record({ kind: 'tool', name: call.name, startedAt: at, endedAt: at, status, error: result.message });
+    this.telemetry.record({ kind: 'tool', name: call.name, startedAt: at, endedAt: at, status, error: result.message, attrs: this.who() });
     const record: StepRecord = { i: turn.records.length + 1, tool: call.name, sig: sigOf(call.name, call.args), ok: false, mutating: true, effect: 'none', fpAfter: '', urlAfter: this.page?.url ?? '', errorClass: result.errorClass };
     await this.judge(turn, record, call, undefined, notes);
     return result;
@@ -523,7 +534,7 @@ export class BrowsySession implements Session, TeamHost {
     const { signal } = turn.abort;
     const before = this.page;
     const browser = tool.family === 'browser' ? this.browser : undefined;
-    const ran = await this.telemetry.span({ kind: 'tool', name: tool.name, site: siteOf(before?.url) }, async (span): Promise<{ result: ToolResult; record?: StepRecord; after?: Observation }> => {
+    const ran = await this.telemetry.span({ kind: 'tool', name: tool.name, site: siteOf(before?.url), attrs: this.who() }, async (span): Promise<{ result: ToolResult; record?: StepRecord; after?: Observation }> => {
       const ctx: TeamContext = { session: this.id, path: this.path, level: this.level, signal, team: this, ...(this.browser ? { browser: this.browser } : {}), ...(approved ? { approved } : {}) };
       const result = await untilAborted(tool.run(call.args, ctx), signal).catch((error): ToolResult => {
         signal.throwIfAborted();
@@ -552,7 +563,8 @@ export class BrowsySession implements Session, TeamHost {
         ...(result.kind === 'error' ? { errorClass: result.errorClass } : {}),
       };
       span.update({ site: siteOf(this.page?.url) });
-      span.set({ step: record.i, effect, ok: record.ok, ...(result.kind === 'error' ? { errorClass: result.errorClass } : {}) });
+      const label = labelOf(result);
+      span.set({ step: record.i, effect, ok: record.ok, sig, ...(label ? { label } : {}), ...(result.kind === 'error' ? { errorClass: result.errorClass } : {}) });
       if (result.kind === 'error') span.status('error', `${result.errorClass}: ${result.message}`);
       return { result, record, ...(after ? { after } : {}) };
     });
