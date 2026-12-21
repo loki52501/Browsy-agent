@@ -1,9 +1,14 @@
 import { aimWithin, pagePointer, pathBetween, travelMs } from './pointer.ts';
 import type { Point, PointerStyle } from './pointer.ts';
 import { createHash } from 'node:crypto';
-import type { Action, ActResult, BrowserSession, Observation, PageElement } from '../contracts.ts';
+import type { Observation, PageElement } from '../contracts.ts';
 import { CdpError, connectCdp } from './cdp.ts';
 import type { CdpClient } from './cdp.ts';
+import { pageClearRest, pageFind, pageLib, pageObserve, pagePoint, pageSelectContents, pageSelectOption, pageSetFiles, pageSetValue, pageText, pageTouch } from './inpage.ts';
+import type { PageLib } from './inpage.ts';
+import { parseKeys } from './keys.ts';
+import type { KeyPress } from './keys.ts';
+import type { PageAction, PageRead, PageResult, PageSession, Region, Shot, TabInfo } from './page.ts';
 
 const TEXT_CAP = 6000;
 const ELEMENT_CAP = 150;
@@ -12,8 +17,12 @@ const NAV_TIMEOUT_MS = 15_000;
 const SETTLE_MS = 2000;
 const SETTLE_LOADING_MS = 10_000;
 const MAX_WAIT_S = 30;
+const FIND_CAP = 20;
+const READ_TEXT_CHARS = 20_000;
+/** A zoomed region is enlarged until it is about this wide, at most four times. */
+const ZOOM_WIDTH = 1280;
 
-type ErrorClass = 'stale_ref' | 'timeout' | 'navigation' | 'js_error' | 'disconnected' | 'bad_args';
+type ErrorClass = 'stale_ref' | 'timeout' | 'navigation' | 'js_error' | 'disconnected' | 'bad_args' | 'no_tab';
 
 /** Thrown inside act() and turned into an ActResult at its edge. */
 class ActFailure extends Error {
@@ -26,150 +35,7 @@ class ActFailure extends Error {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-// ---------- functions that run inside the page (sent with toString, so they must be self-contained) ----------
-
-function pageObserve(start: number, textCap: number, elementCap: number) {
-  const w = window as unknown as { __browsyNext?: number };
-  if (typeof w.__browsyNext !== 'number' || w.__browsyNext < start) w.__browsyNext = start;
-  const clean = (s: string | null | undefined, cap: number): string => (s ?? '').replace(/\s+/g, ' ').trim().slice(0, cap);
-  const BUTTON_TYPES = ['submit', 'button', 'reset', 'image'];
-  const selector = [
-    'a[href]', 'button', 'input', 'select', 'textarea', 'summary', '[contenteditable=""]', '[contenteditable="true"]',
-    ...['button', 'link', 'checkbox', 'radio', 'tab', 'menuitem', 'option', 'switch', 'combobox', 'textbox', 'searchbox'].map((r) => `[role="${r}"]`),
-  ].join(',');
-  const roleOf = (el: Element): string => {
-    const explicit = el.getAttribute('role')?.trim().split(/\s+/)[0];
-    if (explicit) return explicit;
-    if (el instanceof HTMLAnchorElement) return 'link';
-    if (el instanceof HTMLButtonElement || el.tagName === 'SUMMARY') return 'button';
-    if (el instanceof HTMLSelectElement) return 'combobox';
-    if (el instanceof HTMLInputElement) {
-      if (el.type === 'checkbox' || el.type === 'radio') return el.type;
-      if (BUTTON_TYPES.includes(el.type)) return 'button';
-      if (el.type === 'range') return 'slider';
-      if (el.type === 'search') return 'searchbox';
-      return 'textbox';
-    }
-    return 'textbox';
-  };
-  const nameOf = (el: Element): string => {
-    const candidates: (string | null | undefined)[] = [el.getAttribute('aria-label')];
-    const labelledBy = el.getAttribute('aria-labelledby');
-    if (labelledBy) candidates.push(labelledBy.split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? '').join(' '));
-    if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) {
-      candidates.push(Array.from(el.labels ?? []).map((label) => label.innerText).join(' '));
-      if (el instanceof HTMLInputElement && BUTTON_TYPES.includes(el.type)) candidates.push(el.value);
-      candidates.push(el.getAttribute('placeholder'));
-    } else {
-      candidates.push((el as HTMLElement).innerText);
-    }
-    candidates.push(el.getAttribute('title'), el.querySelector('img[alt]')?.getAttribute('alt'), el.getAttribute('name'));
-    const name = clean(candidates.find((c) => c && c.trim()), 80);
-    return (el as HTMLButtonElement).disabled ? `${name} (disabled)` : name;
-  };
-  const valueOf = (el: Element): string | undefined => {
-    if (el instanceof HTMLSelectElement) return clean(el.selectedOptions[0]?.text, 60) || undefined;
-    if (el instanceof HTMLTextAreaElement) return clean(el.value, 60) || undefined;
-    if (!(el instanceof HTMLInputElement) || BUTTON_TYPES.includes(el.type)) return undefined;
-    if (el.type === 'checkbox' || el.type === 'radio') return el.checked ? 'checked' : 'unchecked';
-    if (el.type === 'password') return el.value ? '(filled)' : undefined;
-    return clean(el.value, 60) || undefined;
-  };
-  const elements: { ref: string; role: string; name: string; type?: string; value?: string }[] = [];
-  // What is on screen comes first, so a menu or panel that just opened is never pushed out by a long page.
-  const onScreen: Element[] = [];
-  const offScreen: Element[] = [];
-  for (const el of Array.from(document.querySelectorAll(selector))) {
-    if (el instanceof HTMLInputElement && el.type === 'hidden') continue;
-    const rect = el.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1 || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
-    (rect.bottom > 0 && rect.top < window.innerHeight && rect.right > 0 && rect.left < window.innerWidth ? onScreen : offScreen).push(el);
-  }
-  for (const el of onScreen.concat(offScreen)) {
-    if (elements.length >= elementCap) break;
-    // One page target: links that would open a new tab open here instead.
-    if (el instanceof HTMLAnchorElement && el.target === '_blank') el.removeAttribute('target');
-    let ref = el.getAttribute('data-browsy-ref');
-    if (!ref) {
-      ref = 'e' + w.__browsyNext;
-      w.__browsyNext = (w.__browsyNext ?? start) + 1;
-      el.setAttribute('data-browsy-ref', ref);
-    }
-    const entry: (typeof elements)[number] = { ref, role: roleOf(el), name: nameOf(el) };
-    if (el instanceof HTMLInputElement) entry.type = el.type;
-    const value = valueOf(el);
-    if (value !== undefined) entry.value = value;
-    elements.push(entry);
-  }
-  const text = (document.body?.innerText ?? '')
-    .split('\n')
-    .map((line) => line.replace(/\s+/g, ' ').trim())
-    .filter(Boolean)
-    .join('\n');
-  return { url: location.href, title: document.title, text: text.slice(0, textCap), elements, scrollY: Math.round(window.scrollY), next: w.__browsyNext };
-}
-
-function pagePoint(this: Element) {
-  this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-  const rect = this.getBoundingClientRect();
-  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, w: rect.width, h: rect.height };
-}
-
-function pageSelectOption(this: Element, wanted: string) {
-  if (!(this instanceof HTMLSelectElement)) return { kind: 'not_select' as const };
-  const want = wanted.trim().toLowerCase();
-  const options = Array.from(this.options);
-  const option =
-    options.find((o) => o.text.trim().toLowerCase() === want || o.value.toLowerCase() === want) ??
-    options.find((o) => o.text.toLowerCase().includes(want));
-  if (!option) return { kind: 'missing' as const, options: options.map((o) => o.text.trim()).slice(0, 30) };
-  this.value = option.value;
-  this.dispatchEvent(new Event('input', { bubbles: true }));
-  this.dispatchEvent(new Event('change', { bubbles: true }));
-  return { kind: 'selected' as const, option: option.text.trim() };
-}
-
-/** Focus the field and select its contents so the next key replaces them. */
-function pageSelectContents(this: Element) {
-  const el = this as HTMLElement;
-  if (document.activeElement !== el && !el.contains(document.activeElement)) el.focus();
-  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-    try {
-      el.select();
-    } catch {
-      /* some input types have no selection */
-    }
-    return { editable: true, hadValue: el.value !== '' };
-  }
-  if (el.isContentEditable) {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    getSelection()?.removeAllRanges();
-    getSelection()?.addRange(range);
-    return { editable: true, hadValue: (el.textContent ?? '') !== '' };
-  }
-  return { editable: false, hadValue: false };
-}
-
-/** Whatever the delete key left behind (inputs without selection support), cleared the way a framework notices. */
-function pageClearRest(this: Element) {
-  const el = this as HTMLElement;
-  if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.value !== '') {
-    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(el, '');
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-  } else if (el.isContentEditable && el.textContent) {
-    el.textContent = '';
-  }
-  if (document.activeElement !== el) el.focus();
-}
-
 // ---------- helpers on the Node side ----------
-
-const KEYS = {
-  Enter: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: '\r' },
-  Backspace: { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 },
-} as const;
 
 const fingerprint = (url: string, text: string, elements: PageElement[]): string => {
   const hash = url.indexOf('#');
@@ -197,7 +63,7 @@ function describeException(details: any): string {
   return String(details?.exception?.description ?? details?.text ?? 'The script threw an error').split('\n')[0]!.slice(0, 300);
 }
 
-function toFailure(error: unknown): ActResult {
+function toFailure(error: unknown): PageResult & { ok: false } {
   if (error instanceof ActFailure) return { ok: false, errorClass: error.errorClass, message: error.message };
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof CdpError) {
@@ -208,11 +74,25 @@ function toFailure(error: unknown): ActResult {
   return { ok: false, errorClass: 'js_error', message };
 }
 
+/** The width and height a PNG says it has. */
+function pngSize(base64: string): { width: number; height: number } {
+  const header = Buffer.from(base64.slice(0, 44), 'base64');
+  return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) };
+}
+
+/** One open tab and what its page is doing, so actions can wait for it to settle. */
+type Tab = { targetId: string; sessionId: string; inflight: Set<string>; loading: boolean; loadWaiters: Set<() => void>; mainFrame: string };
+type TargetInfo = { targetId: string; type: string; url: string; title: string };
+
+/** What a handler hands back: nothing, a line for the agent, or a line with data. */
+type Out = string | undefined | { output?: string; data: unknown };
+
 /**
- * A BrowserSession on one page target of the browser at `cdpUrl` (a browser-level DevTools WebSocket).
- * If the session cannot be set up, `onClose` still runs, so the caller's cleanup happens on every path.
+ * A PageSession on the browser at `cdpUrl` (a browser-level DevTools WebSocket). It starts on one page
+ * target and can open and switch tabs. If the session cannot be set up, `onClose` still runs, so the
+ * caller's cleanup happens on every path.
  */
-export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; onClose?: () => Promise<void>; pointer?: PointerStyle }): Promise<BrowserSession> {
+export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; onClose?: () => Promise<void>; pointer?: PointerStyle }): Promise<PageSession> {
   let cdp: CdpClient | undefined;
   try {
     cdp = await connectCdp(opts.cdpUrl);
@@ -223,65 +103,85 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
     throw error;
   }
 
-  async function attach(cdp: CdpClient): Promise<BrowserSession> {
-    const { targetInfos } = await cdp.send('Target.getTargets');
-    const page = (targetInfos as { targetId: string; type: string }[]).find((t) => t.type === 'page');
-    const targetId: string = page ? page.targetId : (await cdp.send('Target.createTarget', { url: 'about:blank' })).targetId;
-    const { sessionId } = await cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
-    const send = <T = any>(method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> =>
-      cdp.send<T>(method, params, sessionId, timeoutMs);
-
-    // Page activity, so actions can wait for the page to settle.
-    const inflight = new Set<string>();
-    let loading = false;
-    const loadWaiters = new Set<() => void>();
-    const mine = (listener: (params: any) => void) => (params: any, from?: string) => {
-      if (from === sessionId) listener(params);
+  async function attach(cdp: CdpClient): Promise<PageSession> {
+    const tabs = new Map<string, Tab>();
+    const labels = new Map<string, string>();
+    const labelOf = (targetId: string): string => {
+      let label = labels.get(targetId);
+      if (!label) labels.set(targetId, (label = `t${labels.size + 1}`));
+      return label;
     };
-    let mainFrame = targetId;
-    cdp.on('Network.requestWillBeSent', mine((p) => inflight.add(p.requestId)));
-    cdp.on('Network.loadingFinished', mine((p) => inflight.delete(p.requestId)));
-    cdp.on('Network.loadingFailed', mine((p) => inflight.delete(p.requestId)));
-    cdp.on('Page.frameStartedLoading', mine((p) => p.frameId === mainFrame && (loading = true)));
-    cdp.on('Page.frameStoppedLoading', mine((p) => p.frameId === mainFrame && (loading = false)));
-    cdp.on('Page.frameNavigated', mine((p) => !p.frame.parentId && inflight.clear()));
-    cdp.on('Page.loadEventFired', mine(() => {
-      loading = false;
-      for (const waiter of [...loadWaiters]) waiter();
-    }));
-    // A dialog would block every later command. Alerts are accepted; confirm and prompt are declined.
-    cdp.on('Page.javascriptDialogOpening', mine((p) => {
-      void send('Page.handleJavaScriptDialog', { accept: p.type === 'alert' || p.type === 'beforeunload' }).catch(() => undefined);
-    }));
+    const pageTargets = async (): Promise<TargetInfo[]> =>
+      ((await cdp.send('Target.getTargets')).targetInfos as TargetInfo[]).filter((t) => t.type === 'page');
 
-    await send('Page.enable');
-    await send('Network.enable');
-    mainFrame = (await send('Page.getFrameTree')).frameTree.frame.id;
+    // Page activity per tab, so actions can wait for the page to settle.
+    const onTab = (method: string, listener: (tab: Tab, params: any) => void): void => {
+      cdp.on(method, (params, from) => {
+        const tab = from ? tabs.get(from) : undefined;
+        if (tab) listener(tab, params);
+      });
+    };
+    onTab('Network.requestWillBeSent', (tab, p) => tab.inflight.add(p.requestId));
+    onTab('Network.loadingFinished', (tab, p) => tab.inflight.delete(p.requestId));
+    onTab('Network.loadingFailed', (tab, p) => tab.inflight.delete(p.requestId));
+    onTab('Page.frameStartedLoading', (tab, p) => p.frameId === tab.mainFrame && (tab.loading = true));
+    onTab('Page.frameStoppedLoading', (tab, p) => p.frameId === tab.mainFrame && (tab.loading = false));
+    onTab('Page.frameNavigated', (tab, p) => !p.frame.parentId && tab.inflight.clear());
+    onTab('Page.loadEventFired', (tab) => {
+      tab.loading = false;
+      for (const waiter of [...tab.loadWaiters]) waiter();
+    });
+    // A dialog would block every later command. Alerts are accepted; confirm and prompt are declined.
+    onTab('Page.javascriptDialogOpening', (tab, p) => {
+      void cdp.send('Page.handleJavaScriptDialog', { accept: p.type === 'alert' || p.type === 'beforeunload' }, tab.sessionId).catch(() => undefined);
+    });
+    cdp.on('Target.detachedFromTarget', (p) => void tabs.delete(p.sessionId));
+
+    const attachTab = async (targetId: string): Promise<Tab> => {
+      const { sessionId } = await cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
+      const tab: Tab = { targetId, sessionId, inflight: new Set(), loading: false, loadWaiters: new Set(), mainFrame: targetId };
+      tabs.set(sessionId, tab);
+      labelOf(targetId);
+      await cdp.send('Page.enable', {}, sessionId);
+      await cdp.send('Network.enable', {}, sessionId);
+      tab.mainFrame = (await cdp.send('Page.getFrameTree', {}, sessionId)).frameTree.frame.id;
+      return tab;
+    };
+
+    const first = (await pageTargets())[0];
+    let current = await attachTab(first ? first.targetId : (await cdp.send('Target.createTarget', { url: 'about:blank' })).targetId);
+
+    const send = <T = any>(method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> => {
+      if (!tabs.has(current.sessionId) && !cdp.isClosed()) return Promise.reject(new ActFailure('no_tab', 'This tab was closed. Use tabs to switch to another.'));
+      return cdp.send<T>(method, params, current.sessionId, timeoutMs);
+    };
 
     const nextLoad = (timeoutMs: number): { done: Promise<boolean>; cancel(): void } => {
+      const tab = current;
       let finish: (loaded: boolean) => void = () => undefined;
       const done = new Promise<boolean>((resolve) => (finish = resolve));
       const end = (loaded: boolean): void => {
         clearTimeout(timer);
-        loadWaiters.delete(onLoad);
+        tab.loadWaiters.delete(onLoad);
         finish(loaded);
       };
       const onLoad = (): void => end(true);
       const timer = setTimeout(() => end(false), timeoutMs);
-      loadWaiters.add(onLoad);
+      tab.loadWaiters.add(onLoad);
       return { done, cancel: () => end(false) };
     };
 
     /** Wait until no request is in flight for a moment, up to ~2 s, or longer while the main frame is loading. */
     const settle = async (): Promise<void> => {
+      const tab = current;
       const started = Date.now();
       await sleep(100);
       let quietSince = Date.now();
       for (;;) {
         const now = Date.now();
-        if (loading || inflight.size > 0) quietSince = now;
+        if (tab.loading || tab.inflight.size > 0) quietSince = now;
         else if (now - quietSince >= 250) return;
-        if (now - started >= (loading ? SETTLE_LOADING_MS : SETTLE_MS)) return;
+        if (now - started >= (tab.loading ? SETTLE_LOADING_MS : SETTLE_MS)) return;
         await sleep(50);
       }
     };
@@ -294,6 +194,17 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
       );
       if (reply.exceptionDetails) throw new ActFailure('js_error', describeException(reply.exceptionDetails));
       return reply.result?.value;
+    };
+
+    /** Refs count up across pages and tabs, so a ref never names two elements in one session. */
+    let nextRef = 1;
+    /** Run one of the inpage.ts functions with the shared library as its first argument. */
+    const inPage = async <T>(fn: (lib: PageLib, ...args: any[]) => T, ...args: unknown[]): Promise<T> => {
+      const reply = await evaluate(
+        `(() => { const lib = (${pageLib})(${nextRef}); const value = (${fn})(${['lib', ...args.map((arg) => JSON.stringify(arg))].join(', ')}); return { value, next: lib.next() }; })()`,
+      );
+      nextRef = Math.max(nextRef, reply.next);
+      return reply.value as T;
     };
 
     const resolveRef = async (ref: string): Promise<string> => {
@@ -321,37 +232,87 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
     let mouse: Point = { x: 120, y: 90 };
     const drawPointer = (points: Point[], ms: number, click: boolean, style: PointerStyle): Promise<unknown> =>
       evaluate(`(${pagePointer.toString()})(${JSON.stringify(points)}, ${ms}, ${click}, ${JSON.stringify(style.label)}, ${JSON.stringify(style.color)})`).catch(() => undefined);
-    /** Moves the real mouse along a hand-like path while the drawn pointer follows the same path. */
-    const glideTo = async (to: Point, style: PointerStyle): Promise<void> => {
+    /**
+     * Moves the real mouse to `to`. With a pointer style it travels a hand-like path while the drawn pointer
+     * follows; `held` keeps the left button down on the way, which is what makes a move a drag.
+     */
+    const moveTo = async (to: Point, held = false): Promise<void> => {
+      const buttons = held ? { button: 'left', buttons: 1 } : {};
+      if (!opts.pointer && !held) {
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: to.x, y: to.y });
+        mouse = to;
+        return;
+      }
       const path = pathBetween(mouse, to);
-      const ms = travelMs(Math.hypot(to.x - mouse.x, to.y - mouse.y));
-      await drawPointer([mouse, ...path], ms, true, style);
+      const ms = opts.pointer ? travelMs(Math.hypot(to.x - mouse.x, to.y - mouse.y)) : 0;
+      if (opts.pointer) await drawPointer([mouse, ...path], ms, !held, opts.pointer);
       const started = Date.now();
       for (const [index, point] of path.entries()) {
         const due = started + (ms * (index + 1)) / path.length;
         if (due > Date.now()) await new Promise((resolve) => setTimeout(resolve, due - Date.now()));
-        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y });
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, ...buttons });
       }
       mouse = to;
     };
 
-    const clickAt = async (objectId: string, ref: string): Promise<void> => {
+    const pressAt = async (at: Point, button: 'left' | 'right' | 'middle' = 'left', count = 1): Promise<void> => {
+      await moveTo(at);
+      const held = { left: 1, right: 2, middle: 4 }[button];
+      for (let n = 1; n <= count; n++) {
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button, buttons: held, clickCount: n });
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button, buttons: 0, clickCount: n });
+      }
+    };
+
+    /** Scrolls a ref's element into view and picks the point a hand would click in it. */
+    const aimAt = async (objectId: string, ref: string): Promise<Point> => {
       const box = await callOn(objectId, pagePoint);
       if (!box || box.w < 1 || box.h < 1) throw new ActFailure('stale_ref', `Element ${ref} is not visible any more.`);
-      const at = opts.pointer ? aimWithin(box) : { x: box.x, y: box.y };
-      if (opts.pointer) await glideTo(at, opts.pointer);
-      else await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
-      await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', buttons: 1, clickCount: 1 });
-      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', buttons: 0, clickCount: 1 });
+      return opts.pointer ? aimWithin(box) : { x: box.x, y: box.y };
     };
 
-    const press = async (name: keyof typeof KEYS): Promise<void> => {
-      const { text, ...key } = { text: undefined, ...KEYS[name] };
-      await send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...key, ...(text ? { text } : {}) });
-      await send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+    const press = async (key: KeyPress): Promise<void> => {
+      const event = { key: key.key, code: key.code, windowsVirtualKeyCode: key.keyCode, nativeVirtualKeyCode: key.keyCode, modifiers: key.modifiers };
+      await send('Input.dispatchKeyEvent', {
+        type: key.text ? 'keyDown' : 'rawKeyDown',
+        ...event,
+        ...(key.text ? { text: key.text } : {}),
+        ...(key.commands ? { commands: key.commands } : {}),
+      });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
+    };
+    const pressNamed = async (name: 'Enter' | 'Backspace'): Promise<void> => {
+      for (const key of parseKeys(name) as KeyPress[]) await press(key);
     };
 
-    type Handlers = { [K in Action['tool']]: (action: Extract<Action, { tool: K }>) => Promise<string | undefined> };
+    /** Replace what a field holds with `text`, the way a person would: select it, delete it, type. */
+    const replaceText = async (objectId: string, what: string, text: string): Promise<void> => {
+      const field = await callOn(objectId, pageSelectContents);
+      if (!field.editable) throw new ActFailure('bad_args', `${what} is not a text field.`);
+      if (field.hadValue) {
+        await pressNamed('Backspace');
+        await callOn(objectId, pageClearRest);
+      }
+      if (text) await send('Input.insertText', { text });
+    };
+
+    const requirePoint = (x: number, y: number): Point => {
+      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0) throw new ActFailure('bad_args', `(${x}, ${y}) is not a point on the page.`);
+      return { x, y };
+    };
+
+    const listTabs = async (): Promise<{ output: string; data: TabInfo[] }> => {
+      const data = (await pageTargets())
+        .map((t) => ({ tab: labelOf(t.targetId), url: t.url, title: t.title, current: t.targetId === current.targetId }))
+        .sort((a, b) => Number(a.tab.slice(1)) - Number(b.tab.slice(1)));
+      return { output: data.map((t) => `${t.tab}${t.current ? ' (current)' : ''} "${t.title}" ${t.url}`).join('\n'), data };
+    };
+    const switchTo = async (targetId: string): Promise<void> => {
+      current = [...tabs.values()].find((tab) => tab.targetId === targetId) ?? (await attachTab(targetId));
+      await cdp.send('Target.activateTarget', { targetId }).catch(() => undefined);
+    };
+
+    type Handlers = { [K in PageAction['tool']]: (action: Extract<PageAction, { tool: K }>) => Promise<Out> };
     const handlers: Handlers = {
       async navigate({ url }) {
         const target = normalizeUrl(url);
@@ -369,8 +330,40 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
         await settle();
         return loaded ? undefined : `Still loading after ${NAV_TIMEOUT_MS / 1000} s; the page may be incomplete.`;
       },
+      async history({ direction }) {
+        const { currentIndex, entries } = await send<{ currentIndex: number; entries: { id: number }[] }>('Page.getNavigationHistory');
+        const entry = entries[currentIndex + (direction === 'back' ? -1 : 1)];
+        if (!entry) return direction === 'back' ? 'There is no earlier page.' : 'There is no later page.';
+        const load = nextLoad(NAV_TIMEOUT_MS);
+        await send('Page.navigateToHistoryEntry', { entryId: entry.id });
+        // A page kept whole in memory comes back without a load event; a short wait covers both.
+        await Promise.race([load.done, sleep(1500)]);
+        load.cancel();
+        await settle();
+        return undefined;
+      },
       async click({ ref }) {
-        await clickAt(await resolveRef(ref), ref);
+        await pressAt(await aimAt(await resolveRef(ref), ref));
+        await settle();
+        return undefined;
+      },
+      async click_at({ x, y, button, count }) {
+        await pressAt(requirePoint(x, y), button, Math.min(Math.max(Math.round(count ?? 1), 1), 3));
+        await settle();
+        return undefined;
+      },
+      async hover({ x, y }) {
+        await moveTo(requirePoint(x, y));
+        await settle();
+        return undefined;
+      },
+      async drag({ from, to }) {
+        const start = requirePoint(from.x, from.y);
+        const end = requirePoint(to.x, to.y);
+        await moveTo(start);
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 });
+        await moveTo(end, true);
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', buttons: 0, clickCount: 1 });
         await settle();
         return undefined;
       },
@@ -382,18 +375,34 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
         if (picked.kind === 'selected') {
           output = `Selected "${picked.option}".`;
         } else {
-          await clickAt(objectId, ref);
-          const field = await callOn(objectId, pageSelectContents);
-          if (!field.editable) throw new ActFailure('bad_args', `Element ${ref} is not a text field.`);
-          if (field.hadValue) {
-            await press('Backspace');
-            await callOn(objectId, pageClearRest);
-          }
-          if (text) await send('Input.insertText', { text });
+          await pressAt(await aimAt(objectId, ref));
+          await replaceText(objectId, `Element ${ref}`, text);
         }
-        if (submit) await press('Enter');
+        if (submit) await pressNamed('Enter');
         await settle();
         return output;
+      },
+      async type_at({ x, y, text, submit }) {
+        await pressAt(requirePoint(x, y));
+        const focused = await send('Runtime.evaluate', { expression: 'document.activeElement', objectGroup: 'browsy' });
+        if (!focused.result?.objectId) throw new ActFailure('bad_args', `Nothing at (${x}, ${y}) takes text.`);
+        await replaceText(focused.result.objectId, `What is at (${x}, ${y})`, text);
+        if (submit) await pressNamed('Enter');
+        await settle();
+        return undefined;
+      },
+      async insert_text({ text, submit }) {
+        if (text) await send('Input.insertText', { text });
+        if (submit) await pressNamed('Enter');
+        await settle();
+        return undefined;
+      },
+      async key({ keys }) {
+        const presses = parseKeys(keys);
+        if (typeof presses === 'string') throw new ActFailure('bad_args', presses);
+        for (const key of presses) await press(key);
+        await settle();
+        return undefined;
       },
       async scroll({ direction }) {
         const moved = await evaluate(
@@ -401,6 +410,11 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
         );
         await settle();
         return moved ? undefined : `Already at the ${direction === 'up' ? 'top' : 'bottom'} of the page.`;
+      },
+      async wheel({ x, y, dx, dy }) {
+        await send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...requirePoint(x, y), deltaX: dx, deltaY: dy });
+        await settle();
+        return undefined;
       },
       async wait({ seconds }) {
         if (!Number.isFinite(seconds) || seconds < 0) throw new ActFailure('bad_args', 'wait needs a number of seconds.');
@@ -423,30 +437,117 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
       async snapshot() {
         return undefined;
       },
+      async probe({ target }) {
+        let at: Point | undefined;
+        let ref: string | null = null;
+        if (target !== 'focus' && 'ref' in target) {
+          ref = target.ref;
+          at = await aimAt(await resolveRef(ref), ref);
+        } else if (target !== 'focus') {
+          at = requirePoint(target.x, target.y);
+        }
+        const touch = await inPage(pageTouch, ref, at ?? null);
+        if (at && !ref && (at.x >= touch.view.w || at.y >= touch.view.h)) {
+          throw new ActFailure('bad_args', `(${at.x}, ${at.y}) is outside the page view, which is ${touch.view.w} by ${touch.view.h}.`);
+        }
+        return { data: { ...touch, ...(at ? { at } : {}) } };
+      },
+      async set_value({ ref, value }) {
+        const set = await callOn(await resolveRef(ref), pageSetValue, [value]);
+        if (set.kind === 'missing') throw new ActFailure('bad_args', `No option "${value}" in ${ref}. Options: ${set.options.join(' | ')}`);
+        if (set.kind === 'refused') throw new ActFailure('bad_args', `The ${set.type} field ${ref} does not take "${value}".`);
+        if (set.kind === 'file') throw new ActFailure('bad_args', `Element ${ref} is a file field. Use upload.`);
+        if (set.kind === 'not_field') throw new ActFailure('bad_args', `Element ${ref} is not a form field.`);
+        await settle();
+        return `Now "${set.now}".`;
+      },
+      async set_files({ ref, files }) {
+        const objectId = ref ? await resolveRef(ref) : (await send('Runtime.evaluate', { expression: 'document', objectGroup: 'browsy' })).result.objectId;
+        const set = await callOn(objectId, pageSetFiles, [files]);
+        if (set.kind === 'unclear') {
+          throw new ActFailure('bad_args', ref ? `No file field at or around ${ref}.` : `The page has ${set.count} file fields. Give the ref of the one to use.`);
+        }
+        if (set.kind === 'single') throw new ActFailure('bad_args', 'That file field takes one file.');
+        await settle();
+        return `The file field now holds ${set.names.map((name) => `"${name}"`).join(', ')}.${set.accept ? ` It accepts: ${set.accept}.` : ''}`;
+      },
+      async screenshot({ region }) {
+        const view = await evaluate('({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio })');
+        const shown: Region = region ?? { x: 0, y: 0, width: view.w, height: view.h };
+        if (!(shown.width >= 1 && shown.height >= 1) || shown.x < 0 || shown.y < 0 || shown.x + shown.width > view.w || shown.y + shown.height > view.h) {
+          throw new ActFailure('bad_args', `The region must lie inside the page view, which is ${view.w} by ${view.h}.`);
+        }
+        // A whole view comes out one image pixel per CSS pixel, so a point read off the picture is a point on the page.
+        const zoom = region ? Math.min(4, Math.max(1, ZOOM_WIDTH / shown.width)) : 1;
+        const { base64 } = await capture(shown, zoom / view.dpr);
+        const data: Shot = { mime: 'image/png', base64, ...pngSize(base64), region: shown };
+        return { data };
+      },
+      async find({ query }) {
+        if (!query.trim()) throw new ActFailure('bad_args', 'find needs words to look for.');
+        return { data: await inPage(pageFind, query, FIND_CAP) };
+      },
+      async read_text({ offset }) {
+        return { data: await inPage(pageText, Math.max(0, Math.round(offset ?? 0)), READ_TEXT_CHARS) };
+      },
+      async tabs({ op, tab, url }) {
+        if (op === 'new') {
+          const { targetId } = await cdp.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank' });
+          await switchTo(targetId);
+          const note = url ? await handlers.navigate({ tool: 'navigate', url }) : undefined;
+          const list = await listTabs();
+          return typeof note === 'string' ? { ...list, output: `${note}\n${list.output}` } : list;
+        }
+        if (op === 'switch' || op === 'close') {
+          const pages = await pageTargets();
+          const wanted = pages.find((t) => labelOf(t.targetId) === tab);
+          if (!wanted) throw new ActFailure('bad_args', `There is no tab "${tab ?? ''}". Open tabs: ${pages.map((t) => labelOf(t.targetId)).join(', ')}.`);
+          if (op === 'switch') {
+            await switchTo(wanted.targetId);
+          } else {
+            const rest = pages.filter((t) => t.targetId !== wanted.targetId);
+            const other = rest.find((t) => t.targetId === current.targetId) ?? rest[rest.length - 1];
+            if (!other) throw new ActFailure('bad_args', 'That is the only tab; it stays open.');
+            await cdp.send('Target.closeTarget', { targetId: wanted.targetId });
+            for (const open of tabs.values()) if (open.targetId === wanted.targetId) tabs.delete(open.sessionId);
+            await switchTo(other.targetId);
+          }
+        }
+        return listTabs();
+      },
     };
 
-    let nextRef = 1;
+    /** A PNG of `region` (CSS pixels of the view), `scale` image pixels per CSS pixel before the screen's own ratio. */
+    const capture = async (region: Region, scale: number): Promise<{ base64: string }> => {
+      const { cssVisualViewport: visual } = await send<{ cssVisualViewport: { pageX: number; pageY: number } }>('Page.getLayoutMetrics');
+      const { data } = await send<{ data: string }>('Page.captureScreenshot', {
+        format: 'png',
+        clip: { x: region.x + visual.pageX, y: region.y + visual.pageY, width: region.width, height: region.height, scale },
+        captureBeyondViewport: false,
+      });
+      return { base64: data };
+    };
+
     let closing: Promise<void> | undefined;
 
-    return {
+    const session: PageSession = {
       liveViewUrl: opts.liveViewUrl,
 
-      async observe(): Promise<Observation> {
+      async observe(): Promise<PageRead> {
         for (let attempt = 0; ; attempt++) {
           try {
-            const raw = await evaluate(`(${pageObserve})(${nextRef}, ${TEXT_CAP}, ${ELEMENT_CAP})`);
-            nextRef = raw.next;
-            const { targetInfos } = await cdp.send('Target.getTargets');
+            const raw = await inPage(pageObserve, TEXT_CAP, ELEMENT_CAP);
             const elements: PageElement[] = raw.elements;
-            return {
+            const page: Observation = {
               url: raw.url,
               title: raw.title,
               text: raw.text,
               elements,
               fp: fingerprint(raw.url, raw.text, elements),
-              tabCount: (targetInfos as { type: string }[]).filter((t) => t.type === 'page').length,
+              tabCount: (await pageTargets()).length,
               scrollY: raw.scrollY,
             };
+            return raw.popup ? { ...page, popup: raw.popup } : page;
           } catch (error) {
             // Mid-navigation the page's context can vanish; it comes back in a moment.
             if (attempt >= 3 || cdp.isClosed()) throw error instanceof ActFailure ? new Error(error.message) : error;
@@ -455,11 +556,12 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
         }
       },
 
-      async act(action: Action): Promise<ActResult> {
+      async act(action: PageAction): Promise<PageResult<any>> {
         try {
-          const run = handlers[action.tool] as (action: Action) => Promise<string | undefined>;
-          const output = await run(action);
-          return output === undefined ? { ok: true } : { ok: true, output };
+          const run = handlers[action.tool] as (action: PageAction) => Promise<Out>;
+          const out = await run(action);
+          if (out === undefined) return { ok: true };
+          return typeof out === 'string' ? { ok: true, output: out } : { ok: true, ...out };
         } catch (error) {
           return toFailure(error);
         } finally {
@@ -475,5 +577,6 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
         return closing;
       },
     };
+    return session;
   }
 }
