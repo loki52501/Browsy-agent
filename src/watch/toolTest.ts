@@ -55,9 +55,9 @@ export function safetyCheck(code: string, hosts: string[]): CheckResult {
   const outside = OUTSIDE_PAGE.exec(code);
   if (outside) return refuse('outside_page', outside[0]);
   for (const match of code.matchAll(ADDRESS)) {
-    // An address with a value put in at run time is judged by its fixed start, which must hold the whole host.
-    const [fixed = '', ...filled] = match[0].split('${');
-    const host = filled.length > 0 && !HOST_ENDED.test(fixed) ? null : siteOf(fixed);
+    // The written part must hold the whole host, ended by a path: what is joined on at run time could otherwise lengthen it.
+    const fixed = match[0].split('${')[0] ?? '';
+    const host = HOST_ENDED.test(fixed) ? siteOf(fixed) : null;
     if (!onHosts(host, hosts)) return refuse('other_host', match[0]);
   }
   for (const match of code.matchAll(BARE_ADDRESS)) {

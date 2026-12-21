@@ -152,6 +152,7 @@ test('safety check: refuses paying, passwords, sending, deleting, other hosts an
     ['other_host', wrap('await ctx.browser.act({ tool: "navigate", url: `https://${args.host}/films` });')],
     ['other_host', wrap('await ctx.browser.act({ tool: "navigate", url: `https://films.test${args.rest}` });')],
     ['other_host', wrap(`await ctx.browser.act({ tool: 'run_js', code: 'location = "//elsewhere.test/x"' });`)],
+    ['other_host', wrap(`await ctx.browser.act({ tool: 'navigate', url: 'https://films.test' + args.rest });`)],
     ['outside_page', `import { readFileSync } from 'node:fs';\n${wrap('')}`],
     ['outside_page', wrap(`const fs = await import('node:fs');`)],
     ['outside_page', wrap(`const key = process.env.HOME;`)],
