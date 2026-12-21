@@ -1,6 +1,5 @@
 // Shared data shapes and module boundaries for Browsy slice 1.
 // Types only: no logic lives here. Every module imports its shapes from this file.
-import type { Telemetry } from './monitor/Telemetry.ts';
 
 // ---------- identity ----------
 
@@ -157,6 +156,7 @@ export type EventBody =
   | { type: 'task.failed'; taskId: TaskId; error: string }
   | { type: 'task.stopped'; taskId: TaskId }
   | { type: 'browser.opened'; taskId: TaskId; provider: string; liveViewUrl?: string }
+  // step.model, step.action and anomaly were written by the first agent loop. Nothing writes them now; logs that hold them still replay.
   | {
       type: 'step.model';
       taskId: TaskId;
@@ -232,34 +232,6 @@ export interface Judge {
 }
 
 // ---------- running tasks ----------
-
-/** Messages from the person to a running task. */
-export interface Inbox {
-  /** Everything that arrived since the last call; empty when nothing did. */
-  drain(): string[];
-  /** Waits for the next message. Rejects when `signal` aborts. */
-  next(signal: AbortSignal): Promise<string>;
-}
-
-export type TaskOutcome =
-  | { kind: 'done'; answer: string }
-  | { kind: 'failed'; error: string }
-  | { kind: 'stopped' };
-
-export type RunTaskDeps = {
-  task: Task;
-  complete: (req: ModelRequest) => Promise<ModelReply>;
-  browser: BrowserProvider;
-  /** Record a step-level event (browser.opened, step.model, step.action, anomaly, task.asked). */
-  emit: (body: EventBody) => void;
-  inbox: Inbox;
-  signal: AbortSignal;
-  maxSteps: number;
-  /** Context size of the endpoint this task's model runs on. */
-  contextTokens: number;
-  /** Records the agent's task, turn and tool spans (CATScan). Absent: nothing is recorded. */
-  telemetry?: Telemetry;
-};
 
 /** The gateway's handle on running work. */
 export interface TaskControl {

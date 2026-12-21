@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Observation } from '../src/contracts.ts';
-import { codeRefusal, renderChange, renderObservation, renderResult } from '../src/agent/tools.ts';
+import { codeRefusal, renderChange, renderPage } from '../src/tools/index.ts';
 
 const filler = Array.from({ length: 40 }, (_, i) => ({ ref: `e${i + 10}`, role: 'link', name: `Result ${i + 1}` }));
 const page = (extra: Partial<Observation> = {}): Observation => ({
@@ -26,7 +26,7 @@ test('a panel that opens on the same page is reported as what appeared, not as t
   assert.match(report, /Appeared \(2\):\ne90 button "Book now \(Value fare\)"\ne91 button "Book now \(Flexi fare\)"/);
   assert.match(report, /New text:\nChoose your fare\nValue fare 9,189/);
   assert.equal(report.includes('Result 7'), false, 'unchanged content is not repeated');
-  assert.ok(report.length < renderObservation(after).length / 5);
+  assert.ok(report.length < renderPage(after).length / 5);
 });
 
 test('a changed value, a vanished element and an unchanged page are each said plainly', () => {
@@ -44,7 +44,7 @@ test('a different address, or a page that mostly changed, is shown whole', () =>
   assert.notEqual(renderChange(before, page({ url: before.url + '#fares' })), undefined, 'a hash alone is the same page');
   const rebuilt = page({ elements: filler.map((e, i) => ({ ...e, ref: `e${i + 200}` })), text: filler.map((e) => `New ${e.name}`).join('\n') });
   assert.equal(renderChange(before, rebuilt), undefined);
-  assert.match(renderResult('button "Book"', { tool: 'click', ref: 'e1' }, { ok: true }, [], rebuilt, before), /Elements \(40\):/);
+  assert.match(renderPage(rebuilt), /Elements \(40\):/);
 });
 
 test('a code action of up to 5 lines is allowed; a longer one, or one hiding a script in a long line, is refused with the reason', () => {

@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { BrowsyAgent } from '../src/agent/agent.ts';
-import { renderObservation } from '../src/agent/tools.ts';
 import { findChrome, localChrome } from '../src/browser/local.ts';
 import type { Action, FinishedTurn, Tool } from '../src/contracts.ts';
+import { renderPage } from '../src/tools/index.ts';
 import { call, outputs, say, scripted, spec, tool } from './agentKit.ts';
 import { startSite } from './site.ts';
 
@@ -31,7 +31,7 @@ const pageTool = (name: string, toAction: (args: Record<string, unknown>) => Act
     async (args, ctx) => {
       assert.ok(ctx.browser, 'a worker with browser tools has a browser');
       const result = await ctx.browser.act(toAction(args));
-      return result.ok ? { kind: 'ok', output: renderObservation(await ctx.browser.observe()) } : { kind: 'error', errorClass: result.errorClass, message: result.message };
+      return result.ok ? { kind: 'ok', output: renderPage(await ctx.browser.observe()) } : { kind: 'error', errorClass: result.errorClass, message: result.message };
     },
     { family: 'browser', levels: ['worker'] },
   );

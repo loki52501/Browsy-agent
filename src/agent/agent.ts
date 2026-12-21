@@ -1,5 +1,5 @@
 // The Agent: a name, instructions, a model and tools. Orchestrator, subordinate and worker are this one
-// class; a level is a different set of tools. start() gives a Session, which replaces the runTask function.
+// class; a level is a different set of tools. start() gives a Session: one agent's conversation.
 import { LEVELS } from '../contracts.ts';
 import type { Agent, AgentSpec, StartOptions, Tool } from '../contracts.ts';
 import { BrowsySession, type AgentDeps, type SessionSetup } from './session.ts';
