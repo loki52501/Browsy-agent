@@ -3,7 +3,8 @@
 // a trivial tool for the public test site.
 //
 //   node scripts/tool-job.ts            the trial
-//   node scripts/tool-job.ts --check    only checks the setup: image, credential and its hosts, keys
+//   node scripts/tool-job.ts --check    only checks the setup: image, credential and its hosts, keys; changes nothing
+//   node scripts/tool-job.ts --clean    deletes tool-job machines; only when no job is running
 //
 // Reads from .env: SMOLMACHINES_API_KEY, NOTTE_API_KEY, BROWSY_TOOL_IMAGE (the reference
 // scripts/smol-image.ts printed), BROWSY_TOOL_CREDENTIAL (default claude-oauth), BROWSY_TOOL_MEMORY_MB
@@ -37,11 +38,16 @@ if (!ready) {
   console.error(`The credential must exist, set CLAUDE_CODE_OAUTH_TOKEN, and be bound to ${MODEL_HOSTS.join(', ')} only. Store it with:\n  node scripts/smol-credential.ts ${credential} --env CLAUDE_CODE_OAUTH_TOKEN --host ${MODEL_HOSTS.join(' --host ')}`);
   process.exit(1);
 }
-const leftovers = await smol.list('owner=browsy-job');
-if (leftovers.length > 0) console.log(`Deleting ${leftovers.length} machine(s) left by an earlier job.`);
-for (const machine of leftovers) await smol.remove(machine.id);
+// A job's machine is deleted only when asked: it may belong to a job that is still running.
+const jobMachines = await smol.list('owner=browsy-job');
+if (process.argv.includes('--clean')) {
+  for (const machine of jobMachines) await smol.remove(machine.id);
+  console.log(`Deleted ${jobMachines.length} tool-job machine(s).`);
+  process.exit(0);
+}
+if (jobMachines.length > 0) console.log(`A tool job's machine exists (${jobMachines.map((m) => m.id).join(', ')}): a job is running, or one was left behind (--clean deletes it).`);
 if (process.argv.includes('--check')) {
-  console.log('Setup is ready.');
+  console.log(jobMachines.length > 0 ? 'Setup is ready, but a job is in the way.' : 'Setup is ready.');
   process.exit(0);
 }
 

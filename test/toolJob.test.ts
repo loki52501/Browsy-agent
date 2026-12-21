@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { findChrome, launchChrome, localChrome } from '../src/browser/local.ts';
 import { buildBundle, type ToolJobSpec } from '../src/jobs/bundle.ts';
-import type { Credential, ExecResult, MachineSpec, Smol } from '../src/jobs/smol.ts';
+import { SmolError, type Credential, type ExecResult, type Machine, type MachineSpec, type Smol } from '../src/jobs/smol.ts';
 import { runToolJob } from '../src/jobs/toolJob.ts';
 import { createMonitor } from '../src/monitor/index.ts';
 import { createMemoryTelemetry } from '../src/monitor/store/memory.ts';
@@ -38,7 +38,7 @@ const SPEC = (site: string) => ({ name: 'shop_search', description: 'Searches th
 type Writes = 'tool' | 'nothing' | 'error';
 
 /** smol in memory: machines, their files, and a `claude` run that writes what `writes` says. */
-function fakeSmol(site: string, opts: { writes?: Writes; credential?: Credential } = {}) {
+function fakeSmol(site: string, opts: { writes?: Writes; credential?: Credential; running?: Machine[]; vanish?: boolean } = {}) {
   const made: MachineSpec[] = [];
   const execs: Array<{ id: string; command: string | string[]; env?: Record<string, string>; user?: string; cwd?: string; background?: boolean }> = [];
   const files = new Map<string, string>();
@@ -70,7 +70,10 @@ function fakeSmol(site: string, opts: { writes?: Writes; credential?: Credential
     async putFile(_id, path, body) {
       files.set(path, typeof body === 'string' ? body : Buffer.from(body).toString('utf8'));
     },
-    getFile: async (_id, path) => files.get(path) ?? null,
+    async getFile(_id, path) {
+      if (opts.vanish) throw new SmolError(404, 'smol GET file: 404 machine not found');
+      return files.get(path) ?? null;
+    },
     metrics: async () => ({ rssMb: 612, memoryLimitMb: 2048 }),
     stop: async () => undefined,
     async remove(id) {
@@ -78,7 +81,7 @@ function fakeSmol(site: string, opts: { writes?: Writes; credential?: Credential
       return { costMicros: 3000, uptimeSeconds: 60 };
     },
     export: async () => ({}),
-    list: async () => [],
+    list: async () => opts.running ?? [],
     credentials: async () => [credential],
   };
   return { smol, made, execs, files, removed };
@@ -178,4 +181,22 @@ test("the bundle's harness runs a tool against a real browser with nothing but t
   const { stdout } = await promisify(execFile)(process.execPath, ['harness/test.ts'], { cwd: dir, env: { ...process.env, TEST_CDP_URL: chrome.cdpUrl } });
   const line = JSON.parse(stdout.trim().split('\n').at(-1) ?? '{}') as { passed?: boolean; title?: string };
   assert.deepEqual([line.passed, line.title], [true, 'Results']);
+});
+
+test("a job does not start while another job's machine exists, and leaves that machine alone", { skip }, async (t) => {
+  const { site, job, deps } = await setup(t);
+  const fake = fakeSmol(site.url, { running: [{ id: 'mach-other', state: 'started', source: { type: 'smolmachine', reference: 'x' } }] });
+  const result = await runToolJob(job, deps(fake.smol));
+  assert.equal(result.status, 'rejected');
+  assert.match(result.reason, /mach-other/);
+  assert.deepEqual([fake.made.length, fake.removed], [0, []]);
+});
+
+test('a machine deleted under a running job ends it as unknown, and the test browser is still stopped', { skip }, async (t) => {
+  const { site, stopped, job, deps } = await setup(t);
+  const fake = fakeSmol(site.url, { vanish: true });
+  const result = await runToolJob(job, deps(fake.smol));
+  assert.equal(result.status, 'unknown');
+  assert.match(result.reason, /deleted while Claude Code ran/);
+  assert.deepEqual(stopped, ['test browser']);
 });

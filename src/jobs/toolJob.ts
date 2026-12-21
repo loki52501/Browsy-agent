@@ -12,7 +12,7 @@ import type { Telemetry } from '../monitor/Telemetry.ts';
 import type { ToolLibrary } from '../contracts.ts';
 import { admit } from '../watch/toolSmith.ts';
 import { buildBundle, type ToolJobSpec } from './bundle.ts';
-import type { Smol } from './smol.ts';
+import { SmolError, type Smol } from './smol.ts';
 
 export type { ToolJobSpec } from './bundle.ts';
 
@@ -67,6 +67,18 @@ function resultOf(stream: string): { is_error?: boolean; result?: string; total_
   return undefined;
 }
 
+type Out = { tool: string | null; spec: string | null; summary: string | null; claude?: ReturnType<typeof resultOf>; stuck: boolean; lost?: boolean };
+
+/** A machine deleted under the job (smol answers 404) ends it as lost, not as a crash. */
+async function watched(fn: () => Promise<Out>): Promise<Out> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof SmolError && err.status === 404) return { tool: null, spec: null, summary: null, stuck: false, lost: true };
+    throw err;
+  }
+}
+
 export async function runToolJob(job: ToolJobSpec, deps: ToolJobDeps): Promise<ToolJobResult> {
   const { smol, telemetry } = deps;
   const log = deps.log ?? (() => undefined);
@@ -83,10 +95,14 @@ export async function runToolJob(job: ToolJobSpec, deps: ToolJobDeps): Promise<T
     const wider = stored.hosts.filter((host) => !deps.modelHosts.includes(host));
     if (wider.length > 0) return { status: 'rejected', reason: `Credential "${deps.credential}" is bound to ${wider.join(', ')} too; bind it to ${deps.modelHosts.join(', ')} only.`, usage };
 
+    // One job at a time: a machine of another job means that job is still running, or was left behind.
+    const running = await smol.list('owner=browsy-job');
+    if (running.length > 0) return { status: 'rejected', reason: `Another tool job's machine exists (${running.map((m) => m.id).join(', ')}). If no job is running, delete it with: node scripts/tool-job.ts --clean`, usage };
+
     const files = buildBundle(job);
     const test = await step('test browser', {}, () => deps.testBrowser());
     let machineId: string | undefined;
-    let out: { tool: string | null; spec: string | null; summary: string | null; claude?: ReturnType<typeof resultOf>; stuck: boolean } = { tool: null, spec: null, summary: null, stuck: false };
+    let out: { tool: string | null; spec: string | null; summary: string | null; claude?: ReturnType<typeof resultOf>; stuck: boolean; lost?: boolean } = { tool: null, spec: null, summary: null, stuck: false };
     try {
       const network = { mode: 'allowCidrs' as const, hosts: [...deps.modelHosts, hostOf(test.cdpUrl)] };
       const machine = await step('machine create', { image: deps.image, network: network.hosts, memoryMb: deps.resources.memoryMb }, () =>
@@ -109,7 +125,7 @@ export async function runToolJob(job: ToolJobSpec, deps: ToolJobDeps): Promise<T
         '> out/stream.jsonl 2> out/stderr.txt; echo $? > out/exit',
       ].join(' ');
       const env = { TEST_CDP_URL: test.cdpUrl, HOME: '/home/agent', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1' };
-      out = await step('claude code', { model: deps.model ?? 'default' }, async () => {
+      out = await step('claude code', { model: deps.model ?? 'default' }, async () => watched(async () => {
         const t0 = Date.now();
         await smol.exec(id, { command: ['sh', '-c', claude], cwd: JOB_DIR, env, user: 'agent', background: true });
         let size = -1;
@@ -136,7 +152,7 @@ export async function runToolJob(job: ToolJobSpec, deps: ToolJobDeps): Promise<T
         const stream = (await smol.getFile(id, `${JOB_DIR}/out/stream.jsonl`)) ?? '';
         const [tool, spec, summary] = await Promise.all(['tool.mjs', 'tool.json', 'summary.md'].map((name) => smol.getFile(id, `${JOB_DIR}/out/${name}`)));
         return { tool: tool ?? null, spec: spec ?? null, summary: summary ?? null, claude: resultOf(stream), stuck };
-      });
+      }));
     } finally {
       if (machineId) {
         const id = machineId;
@@ -150,6 +166,7 @@ export async function runToolJob(job: ToolJobSpec, deps: ToolJobDeps): Promise<T
     usage.turns = out.claude?.num_turns;
     usage.claudeCostUsd = out.claude?.total_cost_usd;
     const done = (status: ToolJobResult['status'], reason: string, more: Partial<ToolJobResult> = {}): ToolJobResult => ({ status, reason, usage: { ...usage, ms: Date.now() - started }, ...(out.summary ? { summary: out.summary } : {}), ...more });
+    if (out.lost) return done('unknown', 'The machine was deleted while Claude Code ran.');
     if (out.stuck) return done('unknown', `Claude Code wrote nothing for ${Math.round(stuckMs / 1000)} s and was stopped.`);
     if (!out.claude) return done('unknown', 'Claude Code ended without a result line.');
     if (out.claude.is_error) return done('rejected', `Claude Code ended in an error: ${String(out.claude.result ?? out.claude.subtype).slice(0, 300)}`);

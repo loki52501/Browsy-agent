@@ -5,21 +5,26 @@
 # changed project files without updating this file.
 
 project: Browsy
-updated: 2026-12-21T21:45:00Z
+updated: 2026-12-21T22:30:00Z
 
 now:
   task: none
-  step: learned tools switched on (BROWSY_WATCH) and part D prepared; trial waits for the owner to rebind the token to api.anthropic.com only
+  step: part D trial passed (job-21fbbcea); next is the job queue
   started: null
 
 next:
   - Try the real Telegram bot on the new service, and ClaudeModel live once the Anthropic limit resets (2027-01-01)
   - Seat answers disagree between the two live runs (Dune row N, Hexed Metreon 2:30 PM); check against the site
-  - Part D trial: owner rebinds the token (node scripts/smol-credential.ts claude-oauth --env CLAUDE_CODE_OAUTH_TOKEN --host api.anthropic.com), then node scripts/tool-job.ts --check, then node scripts/tool-job.ts
   - Then the job queue (limits, cooldown, raised by the fixer when no working run exists)
   - Owner to decide: push browsy-build and open a PR into main
 
 done:
+  - when: 2026-12-21
+    what: Part D trial passed. Claude Code signed in inside a smol machine with only a placeholder token (bound to api.anthropic.com), reached the Notte test browser from inside, and wrote open_example for the-internet.herokuapp.com; Browsy's test passed 3/3, published on trial
+    proof: job-21fbbcea in data/monitor; 299 s total, Claude Code 286 s, 9 turns, peak 439 MB of 2048, smol 4523 micro-dollars; its own estimate $0.22 (subscription)
+  - when: 2026-12-21
+    what: A tool job no longer deletes another job's machine (my --check had deleted the owner's live job at 22:06); --check is read-only, --clean deletes, a vanished machine ends the job as unknown
+    proof: test/toolJob.test.ts 6/6
   - when: 2026-12-21
     what: Part D prepared, not run. Image browsy-claude (node 22.24, Claude Code 2.1.354, user agent) exported to smol's registry (reference in .env BROWSY_TOOL_IMAGE); src/jobs (smol client, bundle, single-job path); scripts/tool-job.ts (--check)
     proof: image build 42 s, 1774 micro-dollars; a fresh machine from it runs claude --version as agent in 1.5 s; test/toolJob.test.ts 4/4 three runs (fake smol, real Chrome for our test, the bundle's harness run alone); --check refuses the current binding (also platform.claude.com)
