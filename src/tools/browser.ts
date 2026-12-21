@@ -382,8 +382,8 @@ const ACTIONS: { [K in ActionName]: Def<ActionArgs[K]> } = {
     },
   },
   run_js: {
-    description: `Run a short piece of JavaScript in the page and get its result as JSON: ${MAX_CODE_LINES} lines at most. Use it to read what the page text does not show. Statements can end with return.`,
-    inputs: obj({ code: str(`The JavaScript to run, ${MAX_CODE_LINES} lines at most.`) }, ['code']),
+    description: `Run a short piece of JavaScript in the page and get its result as JSON: ${MAX_CODE_LINES} lines at most, each at most ${MAX_CODE_LINE_LENGTH} characters. Use it to read what the page text does not show. Statements can end with return.`,
+    inputs: obj({ code: str(`The JavaScript to run: ${MAX_CODE_LINES} lines at most, each at most ${MAX_CODE_LINE_LENGTH} characters.`) }, ['code']),
     family: 'code',
     refine: ({ code }) => codeRefusal(code),
     reach: () => 'focus',
