@@ -267,11 +267,13 @@ describe('scrub', () => {
   });
 
   test('removes API keys, bearer tokens and Telegram bot tokens', () => {
-    const text = 'key sk-ant-api03-AbCdEf_123 and Authorization: Bearer abc.def.ghi and https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/sendMessage';
+    // Assembled from parts so the file holds no literal shaped like a real token.
+    const botSecret = ['AAF', 'akeTokenForTheScrubberTest', '000000'].join('');
+    const text = `key sk-ant-api03-AbCdEf_123 and Authorization: Bearer abc.def.ghi and https://api.telegram.org/bot${['123456789', botSecret].join(':')}/sendMessage`;
     const out = String(scrub(text).value);
     assert.ok(!out.includes('AbCdEf_123'));
     assert.ok(!out.includes('abc.def.ghi'));
-    assert.ok(!out.includes('AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw'));
+    assert.ok(!out.includes(botSecret));
   });
 
   test("leaves the caller's object untouched", () => {
