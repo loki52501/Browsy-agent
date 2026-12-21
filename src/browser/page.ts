@@ -22,8 +22,11 @@ export type PageRead = Observation & { popup?: Popup };
 
 export type PageAction =
   | Action
-  /** Reads what a target is and what a pointer would hit there. Touches nothing; a ref is scrolled into view. */
-  | { tool: 'probe'; target: Target | 'focus' }
+  /**
+   * Reads what a target is and what a pointer would hit there. Touches nothing. A ref is scrolled to the
+   * middle of the view unless `scroll` says to move it only as far as needed, or not at all.
+   */
+  | { tool: 'probe'; target: Target | 'focus'; scroll?: 'center' | 'nearest' | 'none' }
   | { tool: 'click_at'; x: number; y: number; button?: 'left' | 'right' | 'middle'; count?: number }
   | { tool: 'hover'; x: number; y: number }
   | { tool: 'drag'; from: Point; to: Point }

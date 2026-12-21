@@ -2,8 +2,7 @@
 // page, why it might have to wait for the person, and how it runs. Every tool is built from a row,
 // and the `actions` tool runs several rows in one call. All of them go through runSteps, so the
 // stops, the click report and the page report are the same however an action is called.
-import type { BrowserSession, CheckResult, Level, Target, Tool, ToolContext, ToolResult } from '../contracts.ts';
-import type { Effect } from '../contracts.ts';
+import type { BrowserSession, CheckResult, Effect, Level, Target, Tool, ToolContext, ToolResult } from '../contracts.ts';
 import { parseKeys } from '../browser/keys.ts';
 import type { PageAction, PageData, PageRead, PageSession, Popup, Shot, Touch } from '../browser/page.ts';
 import { ToolFailure, failureOf } from './failure.ts';
@@ -253,9 +252,13 @@ const ACTIONS: { [K in ActionName]: Def<ActionArgs[K]> } = {
     reach: (args) => must(args.from),
     stop: (_args, touch) => stopFor({ presses: true }, touch),
     async run(args, touch, { page }) {
-      const from = pointOf(touch);
-      const end = await read(page, { tool: 'probe', target: must(args.to) });
-      await call(page, { tool: 'drag', from, to: pointOf(end) });
+      // Bringing the far end into view may move the near end, so the near end is read again where it now is.
+      const end = await read(page, { tool: 'probe', target: must(args.to), scroll: 'nearest' });
+      const start = await read(page, { tool: 'probe', target: must(args.from), scroll: 'none' }).catch((error) => {
+        if (failureOf(error).errorClass !== 'bad_args') throw error;
+        throw new ToolFailure('bad_args', 'The two ends are not on screen together. Scroll so that both are, then drag.');
+      });
+      await call(page, { tool: 'drag', from: pointOf(start), to: pointOf(end) });
       return { line: `drag ${subject(args.from, touch)} to ${subject(args.to, end)}: ok.` };
     },
   },
@@ -399,10 +402,10 @@ const seen = new WeakMap<BrowserSession, PageRead>();
 /** Forget what was last read of a browser's page: the next report shows the page in full. */
 export const forgetPage = (browser: BrowserSession): void => void seen.delete(browser);
 
-const LEVELS: readonly Level[] = ['worker'];
+const WORKER_ONLY: readonly Level[] = ['worker'];
 
 function checkStep(name: ActionName, args: Record<string, unknown>, level: Level): CheckResult {
-  if (!LEVELS.includes(level)) return { ok: false, message: `${name} is a browser tool; a ${level} has no browser. Give the job to a worker.` };
+  if (!WORKER_ONLY.includes(level)) return { ok: false, message: `${name} is a browser tool; a ${level} has no browser. Give the job to a worker.` };
   const def = ACTIONS[name] as Def<Record<string, unknown>>;
   const problem = mismatch(def.inputs, args) ?? def.refine?.(args);
   return problem ? { ok: false, message: problem } : { ok: true };
@@ -508,7 +511,7 @@ function actionTool(name: ActionName, opts: BrowserToolOptions): Tool {
     description: def.description,
     inputs: def.inputs,
     family: def.family ?? 'browser',
-    levels: LEVELS,
+    levels: WORKER_ONLY,
     scope: { kind: 'everywhere' },
     needsYes: def.needsYes ?? false,
     answersLater: false,
@@ -550,7 +553,7 @@ function batchTool(opts: BrowserToolOptions): Tool {
       `Actions: ${ACTION_NAMES.join(', ')}; each takes the arguments of the tool of the same name.`,
     inputs: BATCH_INPUTS,
     family: 'browser',
-    levels: LEVELS,
+    levels: WORKER_ONLY,
     scope: { kind: 'everywhere' },
     needsYes: false,
     answersLater: false,

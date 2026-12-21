@@ -204,6 +204,9 @@ export function pageLib(start: number) {
       if (!twice) return undefined;
       layer = twice;
     }
+    // A layer that holds nearly all the page's words is the page itself, laid out as a fixed shell.
+    const words = (el: Element | null): number => clean((el as HTMLElement | null)?.innerText, 100_000).length;
+    if (words(layer) >= words(document.body) * 0.9) return undefined;
     const whole = around.every((candidate) => candidate === layer);
     const box = middle.find((candidate) => clean((candidate as HTMLElement).innerText, 1)) ?? layer;
     const boxRect = box.getBoundingClientRect();
@@ -434,8 +437,8 @@ export function pageText(_lib: PageLib, offset: number, cap: number) {
   return { url: location.href, title: document.title, text: text.slice(offset, offset + cap), offset, total: text.length };
 }
 
-export function pagePoint(this: Element) {
-  this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+export function pagePoint(this: Element, scroll: 'center' | 'nearest' | 'none' = 'center') {
+  if (scroll !== 'none') this.scrollIntoView({ block: scroll, inline: scroll, behavior: 'instant' });
   const rect = this.getBoundingClientRect();
   return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, w: rect.width, h: rect.height };
 }

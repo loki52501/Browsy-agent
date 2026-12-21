@@ -293,6 +293,10 @@ test('a pop-up that covers the page is reported with its way out, and a click on
   });
   await onPage('/', async (w) => {
     assert.equal(/pop-up/.test(ok(await w.run('read_page')).output), false, 'a page with nothing over it reports no pop-up');
+    ok(await w.run('navigate', { url: site.url + '/shell' }));
+    const shell = ok(await w.run('read_page')).output;
+    assert.match(shell, /^e\d+ button "Open the first"$/m);
+    assert.equal(/pop-up/.test(shell), false, 'an app laid out as one fixed layer is the page, not a pop-up over it');
   });
 });
 
@@ -335,6 +339,11 @@ test('type, key and form_input fill a form; hover, drag and scroll move the poin
     const knob = await w.middle('knob');
     assert.match(ok(await w.run('drag', { from: knob, to: { x: knob.x + 200, y: knob.y } })).output, /^drag \(\d+, \d+\) to \(\d+, \d+\): ok\./);
     assert.equal(await w.text('dragged'), 'Knob at 200');
+    const card = /^(e\d+) text "Drag this card"/m.exec(ok(await w.run('find', { query: 'drag this card' })).output);
+    const bin = /^(e\d+) text "Drop here"/m.exec(ok(await w.run('find', { query: 'drop here' })).output);
+    assert.ok(card && bin);
+    assert.match(ok(await w.run('drag', { from: { ref: card[1] }, to: { ref: bin[1] } })).output, /^drag e\d+ .* to e\d+ .*: ok\./);
+    assert.equal(await w.text('bin'), 'Dropped card 7', 'a draggable element is dropped with its data');
 
     const deep = /^(e\d+) button "Far down the page" at .* \(off screen; a click scrolls to it\)$/m.exec(ok(await w.run('find', { query: 'far down' })).output);
     assert.ok(deep);
@@ -580,6 +589,10 @@ test('the stops see into a frame of the same site and into a web component; typi
     ok(await w.run('click', inner));
     needsYou(await w.run('key', { keys: 'h' }), 'password');
     assert.equal(await w.js('document.getElementById("host").shadowRoot.getElementById("inner").value'), '');
+    const nick = (await w.js('const r = document.getElementById("host").shadowRoot.getElementById("nick").getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }')) as { x: number; y: number };
+    ok(await w.run('type', { ...nick, text: 'Ana' }));
+    ok(await w.run('type', { ...nick, text: 'Lima' }));
+    assert.equal(await w.js('document.getElementById("host").shadowRoot.getElementById("nick").value'), 'Lima', 'a field inside a web component is typed into, and replaced, by point');
 
     const elsewhere = await inFrame('other', 'user');
     assert.match(needsYou(await w.run('type', { ...elsewhere, text: 'ana@example.com' }), 'password').question, /frame from another site whose fields cannot be read/);

@@ -37,6 +37,10 @@ const HOME = page(
      document.addEventListener('mouseup', () => { if (grip !== null) { grip = null; document.getElementById('dragged').textContent = 'Knob at ' + knob.offsetLeft; } });
    </script>
 
+   <div id="card" draggable="true" style="width:120px;padding:8px;background:#fc6;margin-top:8px" ondragstart="event.dataTransfer.setData('text/plain', 'card 7')">Drag this card</div>
+   <div id="bin" style="width:200px;height:50px;border:1px dashed #888;margin-top:8px" ondragover="event.preventDefault()"
+     ondrop="event.preventDefault(); this.textContent = 'Dropped ' + event.dataTransfer.getData('text/plain')">Drop here</div>
+
    <h2>Form</h2>
    <form onsubmit="say('sent ' + this.elements.note.value); return false">
      <label for="note">Note</label> <input id="note" name="note" type="text" onkeydown="window.lastKey = event.key">
@@ -139,12 +143,21 @@ const framed = (otherSite: string): string =>
      <div id="host"></div>
      <script>
        const root = document.getElementById('host').attachShadow({ mode: 'open' });
-       root.innerHTML = '<label>Passcode <input id="inner" type="password"></label>';
+       root.innerHTML = '<label>Passcode <input id="inner" type="password"></label> <label>Nickname <input id="nick" type="text"></label>';
      </script>
      <iframe id="other" src="${otherSite}/login" style="width:600px;height:220px;border:2px solid #888"></iframe>`,
   );
 
+// An app whose whole page is one fixed layer: it floats, but nothing is under it, so it is not a pop-up.
+const SHELL = page(
+  'Shell',
+  `<div style="position:fixed;inset:0;z-index:5;background:#fff;padding:16px">
+     <h1>Inbox</h1><p>Three new messages.</p><button onclick="this.textContent = 'Opened'">Open the first</button>
+   </div>`,
+);
+
 const PAGES: Record<string, string> = {
+  '/shell': SHELL,
   '/overlap': OVERLAP,
   '/': HOME,
   '/covered': COVERED,

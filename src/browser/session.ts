@@ -234,9 +234,10 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
       evaluate(`(${pagePointer.toString()})(${JSON.stringify(points)}, ${ms}, ${click}, ${JSON.stringify(style.label)}, ${JSON.stringify(style.color)})`).catch(() => undefined);
     /**
      * Moves the real mouse to `to`. With a pointer style it travels a hand-like path while the drawn pointer
-     * follows; `held` keeps the left button down on the way, which is what makes a move a drag.
+     * follows; `held` keeps the left button down on the way, which is what makes a move a drag; `ring` marks
+     * the arrival as a click.
      */
-    const moveTo = async (to: Point, held = false): Promise<void> => {
+    const moveTo = async (to: Point, held = false, ring = false): Promise<void> => {
       const buttons = held ? { button: 'left', buttons: 1 } : {};
       if (!opts.pointer && !held) {
         await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: to.x, y: to.y });
@@ -245,7 +246,7 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
       }
       const path = pathBetween(mouse, to);
       const ms = opts.pointer ? travelMs(Math.hypot(to.x - mouse.x, to.y - mouse.y)) : 0;
-      if (opts.pointer) await drawPointer([mouse, ...path], ms, !held, opts.pointer);
+      if (opts.pointer) await drawPointer([mouse, ...path], ms, ring, opts.pointer);
       const started = Date.now();
       for (const [index, point] of path.entries()) {
         const due = started + (ms * (index + 1)) / path.length;
@@ -256,7 +257,7 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
     };
 
     const pressAt = async (at: Point, button: 'left' | 'right' | 'middle' = 'left', count = 1): Promise<void> => {
-      await moveTo(at);
+      await moveTo(at, false, true);
       const held = { left: 1, right: 2, middle: 4 }[button];
       for (let n = 1; n <= count; n++) {
         await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button, buttons: held, clickCount: n });
@@ -265,8 +266,8 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
     };
 
     /** Scrolls a ref's element into view and picks the point a hand would click in it. */
-    const aimAt = async (objectId: string, ref: string): Promise<Point> => {
-      const box = await callOn(objectId, pagePoint);
+    const aimAt = async (objectId: string, ref: string, scroll: 'center' | 'nearest' | 'none' = 'center'): Promise<Point> => {
+      const box = await callOn(objectId, pagePoint, [scroll]);
       if (!box || box.w < 1 || box.h < 1) throw new ActFailure('stale_ref', `Element ${ref} is not visible any more.`);
       return opts.pointer ? aimWithin(box) : { x: box.x, y: box.y };
     };
@@ -384,7 +385,11 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
       },
       async type_at({ x, y, text, submit }) {
         await pressAt(requirePoint(x, y));
-        const focused = await send('Runtime.evaluate', { expression: 'document.activeElement', objectGroup: 'browsy' });
+        // The field that took focus, also when it sits inside a web component.
+        const focused = await send('Runtime.evaluate', {
+          expression: '(() => { let el = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el; })()',
+          objectGroup: 'browsy',
+        });
         if (!focused.result?.objectId) throw new ActFailure('bad_args', `Nothing at (${x}, ${y}) takes text.`);
         await replaceText(focused.result.objectId, `What is at (${x}, ${y})`, text);
         if (submit) await pressNamed('Enter');
@@ -437,18 +442,18 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
       async snapshot() {
         return undefined;
       },
-      async probe({ target }) {
+      async probe({ target, scroll }) {
         let at: Point | undefined;
         let ref: string | null = null;
         if (target !== 'focus' && 'ref' in target) {
           ref = target.ref;
-          at = await aimAt(await resolveRef(ref), ref);
+          at = await aimAt(await resolveRef(ref), ref, scroll);
         } else if (target !== 'focus') {
           at = requirePoint(target.x, target.y);
         }
         const touch = await inPage(pageTouch, ref, at ?? null);
-        if (at && !ref && (at.x >= touch.view.w || at.y >= touch.view.h)) {
-          throw new ActFailure('bad_args', `(${at.x}, ${at.y}) is outside the page view, which is ${touch.view.w} by ${touch.view.h}.`);
+        if (at && (at.x < 0 || at.y < 0 || at.x >= touch.view.w || at.y >= touch.view.h)) {
+          throw new ActFailure('bad_args', `${ref ?? `(${at.x}, ${at.y})`} is outside the page view, which is ${touch.view.w} by ${touch.view.h}.`);
         }
         return { data: { ...touch, ...(at ? { at } : {}) } };
       },
