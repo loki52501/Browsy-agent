@@ -542,8 +542,10 @@ function Summary({ span, t0, where }: { span: SpanRecord; t0: number; where: Lan
     ...(span.site ? ([["Site", <Link to={href("/monitor/traces", { site: span.site })} className="mono">{span.site}</Link>]] as Array<[string, ReactNode]>) : []),
   ];
   const attrs = Object.fromEntries(Object.entries(span.attrs).filter(([, v]) => v !== undefined));
+  const dream = span.attrs.dream as { change?: unknown } | undefined;
   return (
     <>
+      {typeof dream?.change === "string" ? <UndoDream change={dream.change} /> : null}
       <dl className="kv">
         {rows.map(([k, v]) => (
           <div key={k} style={{ display: "contents" }}>
@@ -559,6 +561,30 @@ function Summary({ span, t0, where }: { span: SpanRecord; t0: number; where: Lan
         </>
       ) : null}
     </>
+  );
+}
+
+/** A dream change's Undo: puts the note or preference back as it was before the pass. */
+function UndoDream({ change }: { change: string }) {
+  const [said, setSaid] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const undo = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/dream/undo", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ change }) });
+      const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
+      setSaid(body?.message ?? body?.error ?? `The undo answered ${res.status}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <p>
+      <button className="btn small" disabled={busy || said !== null} onClick={() => void undo()}>
+        Undo this change
+      </button>
+      {said ? <span className="muted"> {said}</span> : null}
+    </p>
   );
 }
 

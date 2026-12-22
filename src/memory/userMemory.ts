@@ -17,7 +17,18 @@ export type UserStore = UserMemory & {
   remember(session: SessionId, item: Item): Promise<void>;
   nameQuestion(): Promise<NameQuestion | undefined>;
   setNameQuestion(question: NameQuestion): Promise<void>;
+  /** The history the dream job has not read yet, oldest first, and where its cursor goes once all of it is read. */
+  unread(): Promise<{ lines: UnreadLine[]; end: number }>;
+  /** The dream job's edits and its new cursor, in one write: all of them or none. Returns each target's value before. */
+  dream(edits: MemoryEdit[], cursor: number): Promise<unknown[]>;
 };
+
+/** A note or a preference, as forget names it. */
+export type MemoryTarget = { note: string } | { preference: string };
+/** A note's content or a preference's value; null forgets it. */
+export type MemoryEdit = { target: MemoryTarget; value: string | null };
+/** One history line: its place in the whole history (the cursor counts these), its session and its item number there. */
+export type UnreadLine = { index: number; session: SessionId; item: number; text: string; at: number };
 
 type StoredNote = Omit<Note, 'path'>;
 type UserFile = {
@@ -25,6 +36,8 @@ type UserFile = {
   preferences: Record<string, unknown>;
   notes: Record<string, StoredNote>;
   nameQuestion?: NameQuestion;
+  /** How many history lines the dream job has read. */
+  dreamCursor?: number;
 };
 type HistoryLine = { session: SessionId; text: string; at: number; id?: number };
 
@@ -136,6 +149,16 @@ export function openPgUserMemory(opts: { db: Postgres; chatId: number; now?: () 
 /** One person's memory, the same on either store. History texts are sealed with `key` when there is one. */
 function memoryOn(chatId: number, now: () => number, key: HistoryKey | undefined, store: Backend): UserStore {
   const profileOf = (user: UserFile): UserProfile => ({ chatId, ...user.profile });
+  const valueOf = (user: UserFile, target: MemoryTarget): unknown => ('note' in target ? user.notes[target.note]?.content : user.preferences[target.preference]) ?? null;
+  const put = (user: UserFile, { target, value }: MemoryEdit): void => {
+    if ('note' in target) {
+      const before = user.notes[target.note];
+      // The same content again is the same note, so a repeated write does not count as a revision.
+      if (value === null) delete user.notes[target.note];
+      else if (before?.content !== value) user.notes[target.note] = { content: value, revision: (before?.revision ?? 0) + 1, updatedAt: now() };
+    } else if (value === null) delete user.preferences[target.preference];
+    else user.preferences[target.preference] = value;
+  };
 
   return {
     async getProfile() {
@@ -175,11 +198,8 @@ function memoryOn(chatId: number, now: () => number, key: HistoryKey | undefined
     async writeNote(path, content) {
       if (!path.trim()) throw new Error('A note needs a path, such as "sites/cleartrip".');
       return store.change((user) => {
-        const before = user.notes[path];
-        // The same content again is the same note, so a repeated write does not count as a revision.
-        const note = before?.content === content ? before : { content, revision: (before?.revision ?? 0) + 1, updatedAt: now() };
-        user.notes[path] = note;
-        return { path, ...note };
+        put(user, { target: { note: path }, value: content });
+        return { path, ...user.notes[path]! };
       });
     },
 
@@ -208,9 +228,31 @@ function memoryOn(chatId: number, now: () => number, key: HistoryKey | undefined
     },
 
     async forget(target) {
-      await store.change((user) => {
-        if ('note' in target) delete user.notes[target.note];
-        else delete user.preferences[target.preference];
+      await store.change((user) => put(user, { target, value: null }));
+    },
+
+    async unread() {
+      const [user, all] = await Promise.all([store.read(), store.lines()]);
+      const seen = new Map<SessionId, number>();
+      const lines: UnreadLine[] = [];
+      for (const [index, entry] of all.entries()) {
+        const item = seen.get(entry.session) ?? 0;
+        seen.set(entry.session, item + 1);
+        if (index < (user.dreamCursor ?? 0)) continue;
+        const text = unseal(key, chatId, entry.text);
+        if (text?.trim()) lines.push({ index, session: entry.session, item, text, at: entry.at });
+      }
+      return { lines, end: all.length };
+    },
+    dream(edits, cursor) {
+      return store.change((user) => {
+        const before = edits.map((edit) => {
+          const was = valueOf(user, edit.target);
+          put(user, edit);
+          return was;
+        });
+        user.dreamCursor = Math.max(user.dreamCursor ?? 0, cursor);
+        return before;
       });
     },
 

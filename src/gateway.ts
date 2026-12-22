@@ -34,6 +34,7 @@ const HELP = [
   '/models  show the models in use',
   '/model <role> <model>  change a role\'s model; <endpoint>:<model> changes both (the owner)',
   '/users, /user add <chat id> [name], /user remove <chat id>  who Browsy serves (the owner)',
+  '/dream undo <trace>  undo what one dream pass changed in memory (the owner)',
 ].join('\n');
 
 const STATUS_WORDS: Record<TaskStatus, string> = {
@@ -131,6 +132,8 @@ export function createGateway(deps: {
   personName?: (chatId: number) => Promise<string | undefined>;
   /** Who is served and who owns Browsy. Given: /model is the owner's alone, and the owner has /user and /users. */
   roster?: Roster;
+  /** The owner's /dream undo <trace>: undoes a whole dream pass and says what it did. */
+  undoDream?: (trace: string) => Promise<string>;
 }): Gateway {
   const { store, channel, control, judge, router } = deps;
   const newId = deps.newId ?? (() => randomUUID() as TaskId);
@@ -349,6 +352,14 @@ export function createGateway(deps: {
     );
   };
 
+  const dream: Command = async (inbound, args) => {
+    if (!deps.undoDream) return reply(inbound, 'The dream job is off (BROWSY_DREAM=on turns it on).');
+    if (deps.roster?.owner === undefined || inbound.channel.chatId !== deps.roster.owner) return reply(inbound, 'Only the owner can undo a dream.');
+    const [verb, trace] = args;
+    if (verb !== 'undo' || !trace) return reply(inbound, 'Usage: /dream undo <trace id>');
+    return reply(inbound, await deps.undoDream(trace));
+  };
+
   const COMMANDS = new Map<string, Command>([
     ['start', showHelp],
     ['help', showHelp],
@@ -356,6 +367,7 @@ export function createGateway(deps: {
     ['stop', stopTask],
     ['models', showModels],
     ['model', setModel],
+    ['dream', dream],
   ]);
 
   async function command(inbound: Inbound, text: string): Promise<void> {

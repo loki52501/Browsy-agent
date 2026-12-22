@@ -76,6 +76,8 @@ export async function startPanel(opts: {
   screens?: string;
   /** The Settings screen's API: endpoints (keys never returned) and a change held for the owner's yes. */
   settings?: PanelSettings;
+  /** Undoes one dream change (CATScan's Trace screen). */
+  undoDream?: (change: string) => Promise<{ ok: boolean; message: string }>;
 }): Promise<{ url: string; close(): Promise<void> }> {
   const { store, control, router } = opts;
   const host = opts.host ?? '127.0.0.1';
@@ -222,6 +224,16 @@ export async function startPanel(opts: {
         next.notteProxies = body.notteProxies;
       }
       return json(res, 200, { limits: opts.settings.setLimits(next) });
+    }
+
+    if (path === '/api/dream/undo' && req.method === 'POST') {
+      if (!opts.undoDream) return json(res, 404, { error: 'The dream job is off.' });
+      if (!req.headers.origin) return json(res, 403, { error: 'Send this from the Trace screen.' });
+      const body = (await readJson(req)) as Record<string, unknown> | null;
+      const change = typeof body?.change === 'string' ? body.change.trim() : '';
+      if (!change) return json(res, 400, { error: 'Send JSON {"change"}.' });
+      const done = await opts.undoDream(change);
+      return done.ok ? json(res, 200, { message: done.message }) : json(res, 409, { error: done.message });
     }
 
     if (req.method === 'POST') {

@@ -10,12 +10,13 @@ import { notteVaults } from './browser/notteVault.ts';
 import { loginDesk } from './channels/loginReply.ts';
 import { askName } from './channels/nameQuestion.ts';
 import { createTelegramChannel } from './channels/telegram.ts';
-import { readConfig } from './config.ts';
+import { parseModelChoice, readConfig } from './config.ts';
 import { TERMINAL } from './contracts.ts';
 import type { EventStore, Inbound, Model, ModelChoice, Task, TaskId } from './contracts.ts';
 import { createGateway } from './gateway.ts';
 import { openPgUserMemory, openUserMemory, USER_TABLES, type UserStore } from './memory/userMemory.ts';
 import { parseHistoryKey, unseal } from './memory/historyKey.ts';
+import { DREAM_TABLES, fileDreamLog, pgDreamLog, startDreaming, undoChange, undoPass } from './memory/dream.ts';
 import { EMBEDDING_TABLES, meaningOf, openAiEmbedder, startEmbedding } from './memory/embeddings.ts';
 import { openPgEventLog, openPgLog, type Flushing } from './pgLog.ts';
 import { openPostgres } from './postgres.ts';
@@ -266,16 +267,38 @@ export async function startService(env: Record<string, string | undefined>, log:
       return { ok: true, pending: asked.pending };
     },
   };
-  const gateway = createGateway({ store, channel, control: runner, judge, router, confirm, roster, personName: async (chatId) => { const p = await userOf(chatId).getProfile(); return p.callMe ?? p.name; } });
+  // BROWSY_DREAM=on: after BROWSY_DREAM_IDLE_MIN idle minutes, each person's new history is read for what lasts
+  // about them, on BROWSY_DREAM_MODEL (default the judge). Any message or task stops it at once.
+  const dreamOn = env.BROWSY_DREAM === 'on';
+  if (db && dreamOn) await db.query(DREAM_TABLES);
+  const dreamLog = dreamOn ? (db ? pgDreamLog(db) : fileDreamLog(config.dataDir)) : undefined;
+  const dreamSpec = env.BROWSY_DREAM_MODEL?.trim();
+  const dreamModel = dreamSpec ? parseModelChoice(dreamSpec, models.endpoints(), models.endpoints()[0]?.name ?? '') : undefined;
+  if (dreamSpec && !dreamModel) log(`BROWSY_DREAM_MODEL "${dreamSpec}" names no endpoint; the dream job uses the judge model.`);
+  const inFlight = (): number => [...store.state().tasks.values()].filter((task) => !TERMINAL.includes(task.status)).length;
+  const idleMin = Number(env.BROWSY_DREAM_IDLE_MIN?.trim() || 20);
+  const dream = dreamLog
+    ? startDreaming({
+        people: () => roster.list().map((user) => user.chatId),
+        userOf,
+        complete: (req) => router.complete(dreamModel ?? store.state().models.judge, req),
+        log: dreamLog,
+        telemetry: monitor.telemetry,
+        inFlight,
+        idleMs: (Number.isFinite(idleMin) && idleMin > 0 ? idleMin : 20) * 60_000,
+        say: log,
+      })
+    : undefined;
+  const stopWaking = dream ? store.subscribe((event) => ('taskId' in event ? dream.wake() : undefined)) : () => undefined;
+  const gateway = createGateway({ store, channel, control: runner, judge, router, confirm, roster, ...(dreamLog ? { undoDream: (trace: string) => undoPass(trace, userOf, dreamLog) } : {}), personName: async (chatId) => { const p = await userOf(chatId).getProfile(); return p.callMe ?? p.name; } });
   // After the gateway listens, so the person hears about each task the restart stopped.
   runner.recover();
   // BROWSY_LIVE=1 (the live service only): a marker while any request is in flight, so tool jobs,
   // recipe tests and exploration runs on this machine keep off Notte and smol until it is idle.
   const live = env.BROWSY_LIVE === '1';
-  const inFlight = (): number => [...store.state().tasks.values()].filter((task) => !TERMINAL.includes(task.status)).length;
   const unmark = live ? store.subscribe(() => markInFlight(inFlight(), env)) : () => undefined;
   if (live) markInFlight(inFlight(), env);
-  const panel = await startPanel({ store, control: runner, router, port: config.panelPort, trustedHosts: config.panelHosts, monitor: monitor.api, settings });
+  const panel = await startPanel({ store, control: runner, router, port: config.panelPort, trustedHosts: config.panelHosts, monitor: monitor.api, settings, ...(dreamLog ? { undoDream: async (change: string) => undoChange(await dreamLog.change(change), userOf, dreamLog) } : {}) });
 
   // BROWSY_WATCH=on: the watch monitor reads each span as it lands and judges a task once its answer
   // has gone out; then the fixer takes each open flag of that task. Both work from their own queues,
@@ -337,13 +360,20 @@ export async function startService(env: Record<string, string | undefined>, log:
   const abort = new AbortController();
   // A reply holding a login is taken into the vault before CATScan's tap, the gateway or the log see it.
   const logins = vaults ? loginDesk({ store, control: runner, vaults, send: (to, text) => channel.send(to, text), remove: (chatId, messageId) => untracedTelegram.deleteMessage(chatId, messageId) }) : (next: typeof handle) => next;
-  const listening = channel.run(logins(monitor.inbound(paired ? handle : pairingReply, store)), abort.signal);
+  const inbound = logins(monitor.inbound(paired ? handle : pairingReply, store));
+  const listening = channel.run(dream
+      ? async (message) => {
+          dream.wake();
+          await inbound(message);
+        }
+      : inbound, abort.signal);
 
   const chosen = store.state().models;
   log(`Browsy is running. Panel: ${panel.url}`);
   log(`Browser: ${browser.name}. Lead model: ${chosen.lead.endpoint}:${chosen.lead.model}. Judge model: ${chosen.judge.endpoint}:${chosen.judge.model}.${config.workerModel ? ` Worker model: ${config.workerModel.endpoint}:${config.workerModel.model}.` : ''}`);
   log(paired ? 'Telegram: listening.' : 'Telegram: pairing mode. Message the bot to get your chat id.');
   log(watching ? 'Watch and fix: on.' : 'Watch and fix: off (set BROWSY_WATCH=on).');
+  log(dream ? `Dream: on, after ${idleMin} idle minutes, on ${dreamModel ? `${dreamModel.endpoint}:${dreamModel.model}` : 'the judge model'}.` : 'Dream: off (set BROWSY_DREAM=on).');
   log(monitor.mode === 'on' ? `Monitoring: on. Read it at ${panel.url}/monitor or with: node scripts/monitor-report.ts last` : 'Monitoring: off (MONITOR=off).');
   log(db ? `Stores (user memory, events and tasks, recipes, watch files): Postgres (DATABASE_URL)${embedding ? '; recall by meaning on (text-embedding-3-large)' : '; recall by words'}.` : 'Stores: files under the data folder.');
   log(historyKey ? 'Conversation history: encrypted (BROWSY_HISTORY_KEY).' : 'Conversation history: stored as plain text. Set BROWSY_HISTORY_KEY to encrypt it (node scripts/history-key.ts makes one).');
@@ -362,6 +392,8 @@ export async function startService(env: Record<string, string | undefined>, log:
       await panel.close();
       await monitor.stop();
       embedding?.stop();
+      dream?.stop();
+      stopWaking();
       await Promise.all(flushing.map((store) => store.flush()));
       await db?.close();
       unmark();
