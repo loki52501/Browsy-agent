@@ -16,8 +16,9 @@ const ORDER: Record<Lane["kind"], number> = { service: 0, model: 1, browser: 2, 
 /** The lane of a span: a model call by its provider and model, else attrs.where, else the service. */
 export function laneOf(span: SpanRecord, service: Lane): Lane {
   if (span.kind === "llm") {
+    // By model alone: a call still running has no provider recorded yet, and should not get a lane of its own.
     const model = span.model ?? "model";
-    return { key: `model:${span.providerId ?? ""}:${model}`, kind: "model", label: model, sub: span.providerId ? `${span.providerId} model` : "model" };
+    return { key: `model:${model}`, kind: "model", label: model, sub: span.providerId ? `${span.providerId} model` : "model" };
   }
   const where = typeof span.attrs.where === "string" ? span.attrs.where : null;
   if (!where || where.startsWith("service:")) return service;
@@ -63,7 +64,11 @@ export function Lanes(props: { spans: SpanRecord[]; t0: number; total: number; s
     const seen = new Map<string, { lane: Lane; first: number; count: number }>([[service.key, { lane: service, first: -Infinity, count: 0 }]]);
     for (const { span, lane } of bars) {
       const at = seen.get(lane.key);
-      if (at) at.count++;
+      if (at) {
+        at.count++;
+        // A model lane first seen on a call still running learns its provider from a later one.
+        if (at.lane.sub === "model" && lane.sub !== "model") at.lane = lane;
+      }
       else seen.set(lane.key, { lane, first: span.startedAt, count: 1 });
     }
     return [...seen.values()].sort((a, b) => ORDER[a.lane.kind] - ORDER[b.lane.kind] || a.first - b.first);
