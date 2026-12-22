@@ -323,7 +323,7 @@ export type Item =
 
 // ---------- Tool ----------
 
-export type ToolFamily = 'browser' | 'team' | 'you' | 'reading' | 'recipe' | 'code';
+export type ToolFamily = 'browser' | 'team' | 'you' | 'reading' | 'recipe' | 'code' | 'search';
 /** Everywhere, one site (host), or a kind of site such as 'flights'. */
 export type ToolScope = { kind: 'everywhere' } | { kind: 'site'; host: string } | { kind: 'kind'; siteKind: string };
 
@@ -388,6 +388,8 @@ export interface Tool<A extends Record<string, unknown> = Record<string, unknown
   readonly scope: ToolScope;
   readonly needsYes: boolean;
   readonly answersLater: boolean;
+  /** A tool the model's provider runs inside the model call (Anthropic's `web_search_20250305`): offered by that type, never run here. */
+  readonly server?: string;
   /** Valid inputs, allowed at this level, a code action within 5 lines. Pure: does nothing. */
   check(args: A, ctx: Pick<ToolContext, 'level'>): CheckResult;
   run(args: A, ctx: ToolContext): Promise<ToolResult>;
@@ -441,7 +443,13 @@ export interface Model {
 export type Verdict = { verdict: 'pass' | 'needs_revision'; feedback: string };
 
 /** What the checker sees: the request, the answer, and the final page read fresh. Never the agent's reasoning. */
-export type FinishedTurn = { request: string; answer: string; page?: Observation };
+export type FinishedTurn = {
+  request: string;
+  answer: string;
+  page?: Observation;
+  /** What this turn's web searches returned: the evidence for an answer that came from search. */
+  searches?: string;
+};
 
 export interface Outcome {
   readonly rubric: string;

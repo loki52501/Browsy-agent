@@ -21,6 +21,10 @@ interface Node {
 }
 
 /** Spans as a tree by parent; a span whose parent is not stored (still open, or lost) is a root. */
+/** A browser span: the browser session's own work (open, observe, act, close), not a computer or recipe step. */
+const isBrowserSpan = (s: SpanRecord): boolean => s.kind === "engine" && !s.name.startsWith("computer ") && !s.name.startsWith("recipe ");
+const usedBrowser = (spans: SpanRecord[]): boolean => spans.some(isBrowserSpan);
+
 function buildTree(spans: SpanRecord[]): Node[] {
   const byId = new Map(spans.map((s) => [s.spanId, { span: s, depth: 0, children: [] as Node[] }]));
   const roots: Node[] = [];
@@ -52,6 +56,7 @@ function label(s: SpanRecord): string {
   if (s.kind === "anomaly") return `anomaly: ${s.name}`;
   if (s.kind === "wait") return `waiting for you: ${s.name.replace(/_/g, " ")}`;
   if (s.kind === "engine") return s.name.startsWith("computer ") || s.name.startsWith("recipe ") ? s.name : `browser ${s.name}`;
+  if (s.kind === "tool" && s.name === "web_search" && typeof s.attrs.query === "string") return `web search: ${s.attrs.query}`;
   return s.name;
 }
 
@@ -151,6 +156,7 @@ function TraceView({ d, selected }: { d: TraceDetailResponse; selected: string |
             trace {shortId(t.traceId)}
           </span>
           {d.live ? <Tag tone="needs">running: more spans arrive as it works</Tag> : null}
+          {!d.live && !usedBrowser(d.spans) ? <Tag>no browser</Tag> : null}
           <span style={{ marginLeft: "auto" }}>
             <ExportMenu name={`trace-${shortId(t.traceId)}`} rows={() => d.spans.map((s) => ({ ...s }))} />
           </span>

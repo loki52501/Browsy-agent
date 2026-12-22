@@ -6,6 +6,8 @@ import type { Model, ModelChoice, ModelReply, ModelRequest, ModelRouter } from '
 import { toolChoiceOf } from '../../models/http.ts';
 import type { SpanTokens } from '../model.ts';
 import type { Telemetry } from '../Telemetry.ts';
+import { isRecord } from '../../models/http.ts';
+import { serverSearchesIn, WEB_SEARCH } from '../../tools/search.ts';
 
 /** Browsy's usage counts cached tokens inside `input`; a span counts fresh input and cache reads apart. */
 export function tokensOf(usage: ModelReply['usage']): SpanTokens {
@@ -79,6 +81,14 @@ export function traceModel(model: Model, telemetry: Telemetry, providerId: strin
         const asked = reply.items.flatMap((item) => (item.kind === 'tool_call' ? [item.id] : []));
         span.set({ stop: reply.stop, calls: asked.length, toolCalls: asked });
         span.payload({ input: { items: req.items }, output: { items: reply.items }, shared });
+        // A search the API ran inside this call (Anthropic's server web search) is a tool span like any other search.
+        const at = Date.now();
+        for (const item of reply.items) {
+          if (item.kind !== 'reasoning' || !isRecord(item.sealed) || !Array.isArray(item.sealed.reply)) continue;
+          for (const search of serverSearchesIn(item.sealed.reply)) {
+            telemetry.record({ kind: 'tool', name: WEB_SEARCH, startedAt: at, endedAt: at, status: search.error ? 'error' : 'ok', error: search.error ?? null, attrs: { query: search.query, sources: search.sources, by: 'anthropic' } });
+          }
+        }
         return reply;
       }),
   };

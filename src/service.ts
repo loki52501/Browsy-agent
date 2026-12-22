@@ -126,7 +126,9 @@ export async function startService(env: Record<string, string | undefined>, log:
     ? createComputers({ smol: smolClient({ apiKey: config.computer.smolApiKey, ...(config.computer.smolBaseUrl ? { baseUrl: config.computer.smolBaseUrl } : {}) }), lease: sharedLease(env), image: { type: 'smolmachine', reference: config.computer.image }, telemetry: monitor.telemetry })
     : undefined;
   await computers?.tidy().catch((error: unknown) => log(`Could not tidy the agents' computers: ${error instanceof Error ? error.message : String(error)}`));
-  const tools = createRegistry(coreTools({ filesDir, computer: computers !== undefined, telemetry: monitor.telemetry }), {
+  // web_search: Parallel Search when PARALLEL_API_KEY is set. The orchestrator on Claude uses Anthropic's own search.
+  const parallelKey = env.PARALLEL_API_KEY?.trim();
+  const tools = createRegistry(coreTools({ filesDir, computer: computers !== undefined, telemetry: monitor.telemetry, ...(parallelKey ? { search: { apiKey: parallelKey } } : {}) }), {
     recipeTool: (sites) => useRecipeTool(sites.flatMap((site) => library.recipesFor(site)), { record: (id, passed) => library.record(id, passed), telemetry: monitor.telemetry }),
   });
   const siteNotes = siteNotesFrom(() => library.notes());

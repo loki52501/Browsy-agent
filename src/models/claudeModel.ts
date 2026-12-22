@@ -8,6 +8,7 @@
 //   https://platform.claude.com/docs/en/build-with-claude/thinking.md
 //   https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks.md
 //   https://platform.claude.com/docs/en/about-claude/pricing.md
+//   https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool   (read 2026-12-22)
 // Tested against a fake server only: no request from this file has reached the real API yet.
 //
 // A thinking block is valid only while the instructions, the tools and every message before it are
@@ -108,7 +109,8 @@ function toMessages(items: Item[], plan: ToolPlan): Message[] {
 
 const presented = (plan: ToolPlan): unknown[] => [
   ...(plan.toolset ? [plan.toolset] : []),
-  ...plan.plain.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.inputs })),
+  // A server tool (Anthropic's web search) is offered by its type and run by the API inside this call.
+  ...plan.plain.map((tool) => (tool.server ? { type: tool.server, name: tool.name } : { name: tool.name, description: tool.description, input_schema: tool.inputs })),
 ];
 
 const withoutThinking = (reply: unknown[]): unknown[] => reply.filter((block) => !(isRecord(block) && (block.type === 'thinking' || block.type === 'redacted_thinking')));
@@ -150,7 +152,9 @@ export class ClaudeModel implements Model {
     const plan = this.#plan(req.tools);
     const extra = this.#opts.body ?? {};
     const drop = this.#opts.changedHistory === 'drop_thinking';
-    const body = await postJson({
+    // Old browser results go as their first line; a reply whose reasoning was bound to a result cut since loses that reasoning, as compact() does.
+    const messages = toMessages(shortenOld(req.items, req.tools, (item) => mapSealed([item], PROVIDER, withoutThinking)[0] ?? item), plan);
+    const post = (): Promise<unknown> => postJson({
       label: `claude model "${this.name}"`,
       url: this.#url,
       headers: { 'x-api-key': this.#opts.apiKey, 'anthropic-version': '2026-10-21', ...(drop ? { 'anthropic-beta': 'thinking-binding-controls-2026-08-01' } : {}), ...this.#opts.headers },
@@ -161,8 +165,7 @@ export class ClaudeModel implements Model {
         cache_control: { type: 'ephemeral' },
         ...(drop ? { thinking: { type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } } } : {}),
         ...(req.instructions ? { system: req.instructions } : {}),
-        // Old browser results go as their first line; a reply whose reasoning was bound to a result cut since loses that reasoning, as compact() does.
-        messages: toMessages(shortenOld(req.items, req.tools, (item) => mapSealed([item], PROVIDER, withoutThinking)[0] ?? item), plan),
+        messages,
         ...(req.tools.length > 0 ? { tools: presented(plan) } : {}),
         ...extra,
         ...(req.output ? { output_config: { ...(isRecord(extra.output_config) ? extra.output_config : {}), format: { type: 'json_schema', schema: closed(req.output) } } } : {}),
@@ -170,15 +173,36 @@ export class ClaudeModel implements Model {
       secret: this.#opts.apiKey,
       signal: req.signal,
     });
-    if (!isRecord(body) || !Array.isArray(body.content)) throw new Error(`claude model "${this.name}": malformed response (no content array)`);
-    if (body.stop_reason === 'refusal') {
-      const category = isRecord(body.stop_details) && typeof body.stop_details.category === 'string' ? ` (${body.stop_details.category})` : '';
-      throw new Error(`claude model "${this.name}": the request was refused${category}`);
+    // A long server-side search can pause the turn: the paused reply is sent back unchanged and the API
+    // goes on from there. The parts make one reply, kept whole so the next turn sends back every search block.
+    const content: unknown[] = [];
+    const counts = { input: 0, output: 0, cached: 0, written: 0 };
+    let body: Record<string, unknown>;
+    for (;;) {
+      const got = await post();
+      if (!isRecord(got) || !Array.isArray(got.content)) throw new Error(`claude model "${this.name}": malformed response (no content array)`);
+      body = got;
+      if (body.stop_reason === 'refusal') {
+        const category = isRecord(body.stop_details) && typeof body.stop_details.category === 'string' ? ` (${body.stop_details.category})` : '';
+        throw new Error(`claude model "${this.name}": the request was refused${category}`);
+      }
+      const part = got.content as unknown[];
+      content.push(...part);
+      const written = countOf(body.usage, 'cache_creation_input_tokens');
+      const cached = countOf(body.usage, 'cache_read_input_tokens');
+      counts.input += countOf(body.usage, 'input_tokens') + cached + written;
+      counts.output += countOf(body.usage, 'output_tokens');
+      counts.cached += cached;
+      counts.written += written;
+      if (body.stop_reason !== 'pause_turn') break;
+      const last = messages.at(-1);
+      if (last?.role === 'assistant') last.content.push(...part.filter(isRecord));
+      else messages.push({ role: 'assistant', content: part.filter(isRecord) });
     }
 
     const at = this.#now();
-    const items: Item[] = body.content.length > 0 ? [sealReply(PROVIDER, body.content, at)] : [];
-    for (const block of body.content) {
+    const items: Item[] = content.length > 0 ? [sealReply(PROVIDER, content, at)] : [];
+    for (const block of content) {
       if (!isRecord(block)) continue;
       if (block.type === 'text' && typeof block.text === 'string' && block.text) items.push({ kind: 'message', role: 'assistant', text: block.text, at });
       if (!isToolUse(block)) continue;
@@ -187,11 +211,9 @@ export class ClaudeModel implements Model {
       const rule = member ? plan.rules.get(member) : undefined;
       items.push({ kind: 'tool_call', id: block.id, name: rule?.tool ?? block.name, args: rule ? rule.args(input) : input, at });
     }
-    const written = countOf(body.usage, 'cache_creation_input_tokens');
-    const cached = countOf(body.usage, 'cache_read_input_tokens');
     const usage = usageOf(
       this.price,
-      { input: countOf(body.usage, 'input_tokens') + cached + written, output: countOf(body.usage, 'output_tokens'), cached, written },
+      counts,
       at - started,
       CACHE_WRITE_RATE,
     );

@@ -47,6 +47,7 @@ import { detect, effectOf, pageAnomaly, remedyFor, sigOf } from './detectors.ts'
 import { TeamRefusal, type TeamContext, type TeamHost } from './team.ts';
 import type { PageRead, PageSession } from '../browser/page.ts';
 import { renderPage } from '../tools/render.ts';
+import { searchEvidence } from '../tools/search.ts';
 
 export type AgentDeps = {
   /** Records each agent's task, turn and tool spans (CATScan). Absent: nothing is recorded. */
@@ -776,9 +777,10 @@ export class BrowsySession implements Session, TeamHost {
     const outcome = this.outcome;
     if (!outcome) return undefined;
     const { signal } = turn.abort;
-    // The checker sees the request, the answer and the page read now: never the agent's items.
+    // The checker sees the request, the answer, the page read now and what search returned: never the agent's other items.
     const page = this.browser ? await untilAborted(this.browser.observe(), signal) : undefined;
-    const verdict = await untilAborted(outcome.evaluate({ request: turn.request, answer, ...(page ? { page } : {}) }), signal).catch((error) => {
+    const searches = searchEvidence(turn.record.items);
+    const verdict = await untilAborted(outcome.evaluate({ request: turn.request, answer, ...(page ? { page } : {}), ...(searches ? { searches } : {}) }), signal).catch((error) => {
       signal.throwIfAborted();
       this.warn(`The checker failed (${messageOf(error)}), so the answer goes out unchecked.`);
       return undefined;

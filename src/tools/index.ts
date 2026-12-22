@@ -11,6 +11,8 @@
 //             with a computer
 //   you       ask_user hand_over                                                     all
 //   reading   read_file                                                              all
+//   search    web_search (Parallel Search), with PARALLEL_API_KEY                    all
+//             (the orchestrator on Claude gets Anthropic's server search instead: agent/crew.ts)
 //
 // The team family (start an agent, message it, wait) belongs to the agent module and is added there.
 import type { Tool, ToolRegistry } from '../contracts.ts';
@@ -22,6 +24,7 @@ import type { Telemetry } from '../monitor/Telemetry.ts';
 import type { BrowserToolOptions } from './browser.ts';
 import { readingTools } from './reading.ts';
 import { createRegistry } from './registry.ts';
+import { parallelSearchTool } from './search.ts';
 import { youTools } from './you.ts';
 
 export { ACTION_NAMES, MAX_CODE_LINES, browserTools, codeRefusal, forgetPage } from './browser.ts';
@@ -32,16 +35,19 @@ export { readingTools } from './reading.ts';
 export { createRegistry, hostOf } from './registry.ts';
 export { renderChange, renderPage, renderPopup } from './render.ts';
 export { youTools } from './you.ts';
+export { anthropicSearchTool, parallelSearchTool, searchEvidence, serverSearchesIn, WEB_SEARCH } from './search.ts';
 
 export type CoreToolOptions = BrowserToolOptions & {
   /** The service gives agents a computer: workers get save_page, save_responses and run_script. */
   computer?: boolean;
   telemetry?: Telemetry;
+  /** Parallel Search, for web_search. Absent (no PARALLEL_API_KEY): there is no web_search tool here. */
+  search?: { apiKey: string; baseUrl?: string };
 };
 
 /** Every built-in tool. */
 export function coreTools(opts: CoreToolOptions): Tool[] {
-  return [...browserTools(opts), ...captchaTools(), ...payTools(), ...youTools(), ...readingTools(opts), ...(opts.computer ? computerTools({ telemetry: opts.telemetry }) : [])];
+  return [...browserTools(opts), ...captchaTools(), ...payTools(), ...youTools(), ...readingTools(opts), ...(opts.computer ? computerTools({ telemetry: opts.telemetry }) : []), ...(opts.search ? [parallelSearchTool({ ...opts.search, telemetry: opts.telemetry })] : [])];
 }
 
 /** A registry that starts with the built-in tools. */
