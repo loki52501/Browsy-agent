@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Puts a pushed commit live: stops the Browsy service, checks the commit out in the live checkout,
+# records the commit it replaces, starts the service again, and prints how to roll back.
+# It refuses a commit that is not on origin, and a live checkout with changes of its own.
+#
+#   scripts/deploy-live.sh <commit>
+set -euo pipefail
+LIVE=${BROWSY_LIVE:-/home/admin/browsy-live}
+APP="$LIVE/app"
+UNIT=browsy
+wanted=${1:?usage: scripts/deploy-live.sh <commit>}
+
+cd "$APP"
+git fetch --quiet origin
+commit=$(git rev-parse --verify --quiet "${wanted}^{commit}") || { echo "Refused: $wanted is not a commit this checkout knows, even after fetching origin." >&2; exit 1; }
+if [ -z "$(git branch -r --contains "$commit" --format='%(refname)' | grep '^refs/remotes/origin/')" ]; then
+  echo "Refused: $commit is not on any branch of origin. Push it first." >&2
+  exit 1
+fi
+if [ -n "$(git status --porcelain)" ]; then
+  echo "Refused: the live checkout $APP has changes of its own:" >&2
+  git status --short >&2
+  exit 1
+fi
+previous=$(git rev-parse HEAD)
+if [ "$previous" = "$commit" ]; then
+  echo "Already live: $commit"
+  exit 0
+fi
+
+# Stopping lets running tasks stop, browsers and machines close and the recorder flush (TimeoutStopSec in the unit).
+sudo systemctl stop "$UNIT"
+git checkout --quiet --detach "$commit"
+printf '%s %s replaced %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$commit" "$previous" >> "$LIVE/deploys.log"
+sudo systemctl start "$UNIT"
+sleep 3
+state=$(systemctl is-active "$UNIT" || true)
+echo "Live: $commit ($(git log -1 --format=%s "$commit")), service $state."
+echo "It replaced $previous. To roll back: $0 $previous"
+[ "$state" = active ] || { echo "The service is not active: journalctl -u $UNIT -n 50" >&2; exit 1; }
