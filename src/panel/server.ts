@@ -2,14 +2,20 @@
 // and CATScan's screens (the web/ package's build) at /monitor over its read API at /monitor/api.
 import type { EndpointInput, EndpointView, PendingView } from '../settings/endpoints.ts';
 import { parseOwnerPrice, type OwnerPrice, type PriceRow } from '../settings/prices.ts';
+import { parseLimit, type Limits } from '../settings/limits.ts';
 
 /** What the panel needs of Settings. view() never holds a key. */
 export interface PanelSettings {
-  view(): { endpoints: EndpointView[]; roles: Record<string, unknown>; pending: PendingView | null; owner: boolean; prices: PriceRow[] };
+  view(): { endpoints: EndpointView[]; roles: Record<string, unknown>; pending: PendingView | null; owner: boolean; prices: PriceRow[]; limits: LimitsView };
   propose(input: EndpointInput): Promise<{ ok: true; pending: PendingView } | { ok: false; error: string }>;
   /** The owner's price of a model (null: back to the built-in one), live from the next call. Prices are not secret, so no confirmation. */
   setPrice(model: string, price: OwnerPrice | null): PriceRow[];
+  /** How much runs at once. Browsers at once applies at the next open; tasks at once from the next start. */
+  setLimits(next: Partial<Limits>): LimitsView;
 }
+
+/** The limits as saved, and the ones this process runs with. */
+export type LimitsView = { saved: Limits; running: Limits };
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -191,6 +197,21 @@ export async function startPanel(opts: {
       const price = parseOwnerPrice(body);
       if (typeof price === 'string') return json(res, 400, { error: price });
       return json(res, 200, { prices: opts.settings.setPrice(model, price) });
+    }
+
+    if (path === '/api/settings/limits' && req.method === 'POST') {
+      if (!opts.settings) return json(res, 404, { error: 'Settings are not available here.' });
+      if (!req.headers.origin) return json(res, 403, { error: 'Send this from the Settings screen.' });
+      const body = (await readJson(req)) as Record<string, unknown> | null;
+      if (!body || typeof body !== 'object') return json(res, 400, { error: 'Send JSON {"tasksAtOnce"?, "browsersAtOnce"?}.' });
+      const next: Partial<Limits> = {};
+      for (const key of ['tasksAtOnce', 'browsersAtOnce'] as const) {
+        if (body[key] === undefined) continue;
+        const n = parseLimit(body[key]);
+        if (typeof n === 'string') return json(res, 400, { error: n });
+        next[key] = n;
+      }
+      return json(res, 200, { limits: opts.settings.setLimits(next) });
     }
 
     if (req.method === 'POST') {

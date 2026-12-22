@@ -194,7 +194,14 @@ export type EventBody =
   | { type: 'task.thread'; taskId: TaskId; threadId: number }
   | { type: 'task.started'; taskId: TaskId }
   | { type: 'task.message'; taskId: TaskId; text: string }
-  | { type: 'task.asked'; taskId: TaskId; question: string }
+  /** `replyToApprove`: asked again because a yes came that was not a reply to the question; only a reply approves a stop. */
+  | { type: 'task.asked'; taskId: TaskId; question: string; replyToApprove?: true }
+  /** A message passed on to the task while its question stays open. */
+  | { type: 'task.steered'; taskId: TaskId }
+  /** The task waits for a place among the tasks that run at once; `waitingOn` are the running tasks waiting on the person. */
+  | { type: 'task.queued'; taskId: TaskId; waitingOn: TaskId[] }
+  /** A browser closed while its agent waited for the person; the step is redone after the answer. */
+  | { type: 'browser.gone'; taskId: TaskId }
   | { type: 'task.stop_requested'; taskId: TaskId; by: 'telegram' | 'panel' }
   | { type: 'task.done'; taskId: TaskId; answer: string }
   | { type: 'task.failed'; taskId: TaskId; error: string }
@@ -281,7 +288,8 @@ export interface Judge {
 /** The gateway's handle on running work. */
 export interface TaskControl {
   start(taskId: TaskId): void;
-  deliver(taskId: TaskId, text: string): void;
+  /** `direct`: the message replies to one of the task's messages or is in its thread, so it can answer the task's question. */
+  deliver(taskId: TaskId, text: string, opts?: { direct?: boolean }): void;
   stop(taskId: TaskId): void;
 }
 
@@ -461,7 +469,8 @@ export type AgentSpec = {
 
 export type SessionStatus = 'idle' | 'working' | 'needs_you' | 'done' | 'failed' | 'stopped';
 
-export type PendingAction = { id: string; tool: string; args: Record<string, unknown>; reason: StopReason; question: string };
+/** `askedAt`: when the person was asked (ms), so waiting questions are shown in the order they were asked. */
+export type PendingAction = { id: string; tool: string; args: Record<string, unknown>; reason: StopReason; question: string; askedAt: number };
 
 export type Turn = { n: number; items: Item[]; startedAt: number; endedAt?: number };
 
@@ -484,6 +493,8 @@ export type SessionEvent =
   | { type: 'item'; session: SessionId; item: Item }
   | { type: 'child'; session: SessionId; child: SessionId; path: string }
   | { type: 'waiting'; session: SessionId; action: PendingAction }
+  /** The browser of a session waiting for the person closed. */
+  | { type: 'browser_gone'; session: SessionId }
   | { type: 'verdict'; session: SessionId; verdict: Verdict; try: number }
   | { type: 'warning'; session: SessionId; note: string }
   | { type: 'ended'; session: SessionId; result: SessionResult };

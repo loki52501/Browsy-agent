@@ -194,7 +194,7 @@ test('an action a worker is waiting on shows at the root, and the root approves 
 
   const asked = await until(root, isWaiting);
   assert.notEqual(asked.session, root.id);
-  assert.deepEqual(root.waiting(), [{ id: 'pay-1', tool: 'pay', args: {}, reason: 'paying', question: 'Pay $12?' }]);
+  assert.deepEqual(root.waiting().map(({ askedAt: _at, ...action }) => action), [{ id: 'pay-1', tool: 'pay', args: {}, reason: 'paying', question: 'Pay $12?' }]);
   assert.equal(root.status(), 'working', 'the root itself is still working: it waits for its worker');
   assert.equal(pay.ran.length, 1);
 

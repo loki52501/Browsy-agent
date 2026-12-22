@@ -20,6 +20,8 @@ import { endpointOf, modelJudge } from './models/router.ts';
 import { createMonitor } from './monitor/index.ts';
 import { priceFor, pricesFromConfig } from './monitor/pricing.ts';
 import { openPriceBook } from './settings/prices.ts';
+import { openLimitBook } from './settings/limits.ts';
+import { limitBrowsers } from './browser/limit.ts';
 import { startPanel } from './panel/server.ts';
 import { createRunner } from './runner.ts';
 import { openStore } from './store.ts';
@@ -65,6 +67,12 @@ export async function startService(env: Record<string, string | undefined>, log:
     base: { ...OPENAI_PRICE_TABLE, ...pricesFromConfig(env.MONITOR_PRICES) },
   });
 
+  // How much runs at once: BROWSY_LIMITS_FILE, by default limits.json beside the prices; the env values are the defaults.
+  const limits = openLimitBook({
+    file: env.BROWSY_LIMITS_FILE || (env.BROWSY_MODELS_FILE ? join(dirname(env.BROWSY_MODELS_FILE), 'limits.json') : join(config.dataDir, 'limits.json')),
+    env,
+  });
+
   const eventLog = openStore({ file: join(config.dataDir, 'events.jsonl'), defaults: config.defaults });
   // CATScan: one trace per request, made of spans. MONITOR=off leaves every part as it is.
   const monitor = await createMonitor({
@@ -79,10 +87,13 @@ export async function startService(env: Record<string, string | undefined>, log:
   });
   const store = monitor.events(eventLog);
   const router = monitor.router(models);
-  const browser =
+  // Every browser of every task (and of the repair runs) counts toward the browsers-at-once limit, read at each open.
+  const browser = limitBrowsers(
     config.browser.kind === 'notte'
       ? monitor.browser(notteBrowser({ apiKey: config.browser.apiKey, proxies: false, onSession: (sessionId) => monitor.telemetry.annotate({ sessionId }), replayDir: replayDirOf(env, config.dataDir), paymentMode: env.BROWSY_PAYMENT_MODE === 'live' ? 'live' : 'test' }), { proxies: false })
-      : monitor.browser(localChrome({ headless: config.browser.headless }), { headless: config.browser.headless });
+      : monitor.browser(localChrome({ headless: config.browser.headless }), { headless: config.browser.headless }),
+    () => limits.current().browsersAtOnce,
+  );
   // A model's usage reads its price at each call, so a price changed in Settings applies from the next call.
   const unpriced = new Set<string>();
   const price = (model: string) => (): Price => {
@@ -128,6 +139,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   const runner = createRunner({
     store,
     browser,
+    maxConcurrent: limits.started.tasksAtOnce,
     // One orchestrator per request, on the model the task was created with; the judge model checks its answer.
     agent: (task) =>
       createCrew({
@@ -182,8 +194,13 @@ export async function startService(env: Record<string, string | undefined>, log:
     }
     return undefined;
   };
+  const limitsView = () => ({ saved: limits.current(), running: { tasksAtOnce: limits.started.tasksAtOnce, browsersAtOnce: limits.current().browsersAtOnce } });
   const settings: PanelSettings = {
-    view: () => ({ endpoints: book.list(), roles: store.state().models, pending: book.pending(), owner: owner !== undefined, prices: prices.rows() }),
+    view: () => ({ endpoints: book.list(), roles: store.state().models, pending: book.pending(), owner: owner !== undefined, prices: prices.rows(), limits: limitsView() }),
+    setLimits(next) {
+      limits.set(next);
+      return limitsView();
+    },
     setPrice(model, price) {
       prices.set(model, price);
       return prices.rows();

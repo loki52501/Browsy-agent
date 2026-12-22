@@ -96,8 +96,8 @@ const SPENT: { [K in keyof Budget]-?: (used: { usage: Usage; steps: number; ms: 
 type Ended = Exclude<SessionResult, { kind: 'needs_you' }>;
 type ToolCallItem = Extract<Item, { kind: 'tool_call' }>;
 type Failure = Extract<ToolResult, { kind: 'error' }>;
-/** What the person did about a parked action. */
-type Decision = { kind: 'approved' } | { kind: 'rejected'; why?: string } | { kind: 'said'; text: string };
+/** What the person did about a parked action. `browserGone`: the browser closed while it waited, and a new one is open. */
+type Decision = ({ kind: 'approved' } | { kind: 'rejected'; why?: string } | { kind: 'said'; text: string }) & { browserGone?: true };
 type Step = { kind: 'acted' } | { kind: 'answer'; answer: string } | { kind: 'stuck' };
 
 type Deferred<T> = { readonly promise: Promise<T>; done: boolean; resolve(value: T): void };
@@ -178,8 +178,21 @@ function plainMemory(): TaskMemory {
   };
 }
 
-/** What a decided action gives the model, or undefined when the person said yes and the tool should now run. */
-function answerTo(action: PendingAction, decision: Decision): ToolResult | undefined {
+const BROWSER_CLOSED = 'The browser closed while you waited for the person, so a new one is open on a blank page.';
+
+/**
+ * What a decided action gives the model, or undefined when the person said yes and the tool should now run.
+ * A yes given while the browser closed runs nothing: the step is redone in the new browser, and stops for the person again.
+ */
+function answerTo(action: Pick<PendingAction, 'reason'>, decision: Decision): ToolResult | undefined {
+  const result = decidedResult(action, decision);
+  if (!decision.browserGone) return result;
+  if (!result) return failure('browser_closed', `${BROWSER_CLOSED} Nothing was done: go back to the page and do the step again.`);
+  if (result.kind === 'ok') return { ...result, output: `${result.output}\n${BROWSER_CLOSED} Go back to the page before you go on.` };
+  return result.kind === 'error' ? { ...result, message: `${result.message} ${BROWSER_CLOSED}` } : result;
+}
+
+function decidedResult(action: Pick<PendingAction, 'reason'>, decision: Decision): ToolResult | undefined {
   const asked = action.reason === 'question';
   if (decision.kind === 'approved') return asked ? { kind: 'ok', output: 'The person said yes.' } : undefined;
   if (decision.kind === 'said' && asked) return { kind: 'ok', output: `The person replied: ${decision.text}` };
@@ -294,6 +307,14 @@ export class BrowsySession implements Session, TeamHost {
 
   send(message: string): void {
     if (this.parked) return this.parked.decide({ kind: 'said', text: message });
+    this.steer(message);
+  }
+
+  /**
+   * A message for the agent's next step that leaves a waiting question open. A parked agent reads it
+   * once its question is answered; an orchestrator in a team wait wakes for it (steered()).
+   */
+  steer(message: string): void {
     if (!this.live) return this.startTurn(message);
     this.inbox.push(message);
     this.mail.resolve();
@@ -345,22 +366,42 @@ export class BrowsySession implements Session, TeamHost {
     const held: StuckReport = { ...report, url: this.page?.url ?? '', n: ++this.stuckCount, at: this.now(), browser: this.browser ? 'open' : 'none' };
     this.stuckReport = held;
     this.emit({ type: 'stuck', session: this.id, report: held });
-    // While held, a look now and then keeps the browser from Notte's idle limit; a failed look means it has gone.
-    const keep = setInterval(() => {
-      const browser = this.browser;
-      if (!browser || held.browser === 'gone') return;
-      browser.observe().then(
-        (page) => void (this.page = page),
-        () => void (held.browser = 'gone'),
-      );
-    }, this.setup.deps.keepAliveMs ?? KEEPALIVE_MS);
+    const stopKeeping = this.keepAlive(() => void (held.browser = 'gone'));
     try {
       await this.telemetry.span({ kind: 'wait', name: 'stuck', attrs: { n: held.n, by: held.by } }, () => this.steered(signal));
       return true;
     } finally {
-      clearInterval(keep);
+      stopKeeping();
       this.stuckReport = undefined;
     }
+  }
+
+  /** While the agent waits, a look now and then keeps its browser from Notte's idle limit; the first failed look means it has gone. Returns the stop. */
+  private keepAlive(gone: () => void): () => void {
+    let lost = false;
+    const keep = setInterval(() => {
+      const browser = this.browser;
+      if (!browser || lost) return;
+      browser.observe().then(
+        (page) => void (this.browser === browser && (this.page = page)),
+        () => {
+          if (lost || this.browser !== browser) return;
+          lost = true;
+          gone();
+        },
+      );
+    }, this.setup.deps.keepAliveMs ?? KEEPALIVE_MS);
+    // The looks never keep the process alive by themselves.
+    keep.unref();
+    return () => clearInterval(keep);
+  }
+
+  /** A new browser in place of one that closed. */
+  private async reopenBrowser(signal: AbortSignal): Promise<void> {
+    await this.closeBrowser();
+    if (!this.provider) return;
+    this.browser = await this.provider.open(signal, { label: this.path.slice(this.path.lastIndexOf('/') + 1) });
+    this.page = await untilAborted(this.browser.observe(), signal);
   }
 
   async look(): Promise<{ page: string; image?: unknown; html?: string }> {
@@ -489,9 +530,13 @@ export class BrowsySession implements Session, TeamHost {
     this.queue = this.queue.then(() => (above ? this.telemetry.underAgent(above.id, run) : run()));
   }
 
-  /** Waits for the person. The session shows needs_you until they approve, reject or answer. */
-  private park(turn: LiveTurn, action: PendingAction): Promise<Decision> {
+  /**
+   * Waits for the person. The session shows needs_you until they approve, reject or answer. Its browser
+   * is kept alive meanwhile; one that closes anyway is said at once, and replaced after the decision.
+   */
+  private async park(turn: LiveTurn, asked: Omit<PendingAction, 'askedAt'>): Promise<Decision> {
     turn.abort.signal.throwIfAborted();
+    const action: PendingAction = { ...asked, askedAt: this.now() };
     const decision = new Promise<Decision>((resolve) => {
       this.parked = {
         action,
@@ -506,7 +551,20 @@ export class BrowsySession implements Session, TeamHost {
     this.setStatus('needs_you');
     this.emit({ type: 'waiting', session: this.id, action });
     turn.rest.resolve({ kind: 'needs_you', question: action.question });
-    return this.telemetry.span({ kind: 'wait', name: action.reason }, () => untilAborted(decision, turn.abort.signal));
+    let gone = false;
+    const stopKeeping = this.keepAlive(() => {
+      gone = true;
+      this.emit({ type: 'browser_gone', session: this.id });
+    });
+    let said: Decision;
+    try {
+      said = await this.telemetry.span({ kind: 'wait', name: action.reason }, () => untilAborted(decision, turn.abort.signal));
+    } finally {
+      stopKeeping();
+    }
+    if (!gone) return said;
+    await this.reopenBrowser(turn.abort.signal);
+    return { ...said, browserGone: true };
   }
 
   /** Ends the turn. The first result stands, so a cancel and the loop's own end can both call it. */
@@ -618,7 +676,7 @@ export class BrowsySession implements Session, TeamHost {
     if (!check.ok) return this.refuse(turn, call, 'blocked', failure('refused', check.message), notes);
     let approved: string | undefined;
     if (tool.needsYes) {
-      const action: PendingAction = { id: `${this.id}:${++this.asked}`, tool: tool.name, args: call.args, reason: 'needs_yes', question: `May I use ${tool.name} with ${JSON.stringify(call.args)}?` };
+      const action = { id: `${this.id}:${++this.asked}`, tool: tool.name, args: call.args, reason: 'needs_yes' as const, question: `May I use ${tool.name} with ${JSON.stringify(call.args)}?` };
       const answer = answerTo(action, await this.park(turn, action));
       if (answer) return answer;
       approved = action.id;
@@ -626,7 +684,7 @@ export class BrowsySession implements Session, TeamHost {
     for (;;) {
       const result = await this.run(turn, tool, call, approved, notes);
       if (result.kind !== 'needs_you') return result;
-      const action: PendingAction = { id: result.actionId, tool: tool.name, args: call.args, reason: result.reason, question: result.question };
+      const action = { id: result.actionId, tool: tool.name, args: call.args, reason: result.reason, question: result.question };
       const answer = answerTo(action, await this.park(turn, action));
       if (answer) return answer;
       approved = action.id;
@@ -707,9 +765,8 @@ export class BrowsySession implements Session, TeamHost {
         notes.push(remedy.message);
         continue;
       }
-      const action: PendingAction = { id: `${this.id}:${++this.asked}`, tool: call.name, args: call.args, reason: 'question', question: remedy.message };
-      const said = await this.park(turn, action);
-      notes.push(`${remedy.message} ${said.kind === 'said' ? `The person replied: ${said.text}` : said.kind === 'approved' ? 'The person said to go on.' : `The person said no${said.why ? `: ${said.why}` : ''}.`}`);
+      const said = await this.park(turn, { id: `${this.id}:${++this.asked}`, tool: call.name, args: call.args, reason: 'question', question: remedy.message });
+      notes.push(`${remedy.message} ${said.kind === 'said' ? `The person replied: ${said.text}` : said.kind === 'approved' ? 'The person said to go on.' : `The person said no${said.why ? `: ${said.why}` : ''}.`}${said.browserGone ? ` ${BROWSER_CLOSED}` : ''}`);
       if (this.browser) this.page = await untilAborted(this.browser.observe(), turn.abort.signal);
     }
   }

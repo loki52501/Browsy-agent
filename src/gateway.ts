@@ -44,12 +44,25 @@ const STATUS_WORDS: Record<TaskStatus, string> = {
 };
 
 /** The text sent to the person for an event, or undefined when the event says nothing to them. */
-function outboundText(event: Event, task: Task): string | undefined {
+function outboundText(event: Event, task: Task, state: State): string | undefined {
   switch (event.type) {
     case 'task.created':
       return 'New task. Reply to this message to add to it, or send /stop to stop it.';
     case 'task.asked':
+      if (event.replyToApprove) {
+        const how = task.channel.threadId === undefined ? 'reply to this message with yes' : 'answer yes in this thread';
+        return `That yes was not a reply to my question, so I did not take it as one. To approve, ${how}.\n${event.question}`;
+      }
       return task.channel.threadId === undefined ? `${event.question}\n(Reply to this message to answer.)` : event.question;
+    case 'task.steered':
+      return 'Passed on to the task. My question is still open; reply to it to answer.';
+    case 'task.queued': {
+      const names = candidatesOf(state, event.waitingOn).map(nameOf);
+      if (names.length === 0) return 'Queued: it goes on when a running task finishes.';
+      return `Queued: ${names.join(', ')} ${names.length === 1 ? 'is' : 'are'} waiting for your answer, so this starts when one of them finishes or a place frees.`;
+    }
+    case 'browser.gone':
+      return 'The browser closed while it waited for your answer. That step will be redone after you answer.';
     case 'task.done':
       return event.answer;
     case 'task.failed':
@@ -122,7 +135,7 @@ export function createGateway(deps: {
     if (!('taskId' in event)) return;
     const task = store.state().tasks.get(event.taskId);
     if (!task) return;
-    const body = outboundText(event, task);
+    const body = outboundText(event, task, store.state());
     if (body === undefined) return;
     const to = task.channel;
     // The title starts a message only where it tells open tasks apart: two or more open in a chat with no thread per task.
@@ -152,11 +165,14 @@ export function createGateway(deps: {
     if (confirmed !== undefined) return reply(inbound, confirmed);
     const state = store.state();
     const pending = state.clarify.get(inbound.channel.chatId);
-    if (pending && direct(inbound, state) === undefined) return pick(inbound, pending);
-    return route(inbound, text, await resolve({ ...inbound, text }, state, judge));
+    const hit = direct(inbound, state);
+    if (pending && hit === undefined) return pick(inbound, pending);
+    const to = await resolve({ ...inbound, text }, state, judge);
+    return route(inbound, text, to, to.kind === 'existing' && to.taskId === hit);
   }
 
-  async function route(inbound: Inbound, text: string, to: Resolution): Promise<void> {
+  /** `isDirect`: the message replies to the task's message or is in its thread, so it may answer the task's question. */
+  async function route(inbound: Inbound, text: string, to: Resolution, isDirect = false): Promise<void> {
     if (to.kind === 'ask') return askWhich(inbound, text, to.candidates);
     if (to.kind === 'new') {
       for (const request of await splitTasks(text)) await createTask(inbound, request);
@@ -165,7 +181,7 @@ export function createGateway(deps: {
     const task = store.state().tasks.get(to.taskId);
     if (task && isOpen(task)) {
       store.append({ type: 'task.message', taskId: task.id, text });
-      control.deliver(task.id, text);
+      control.deliver(task.id, text, { direct: isDirect });
       return;
     }
     // A reply to a task that has ended is a follow-up: a new task that carries the ended one's request and answer.

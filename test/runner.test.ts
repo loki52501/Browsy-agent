@@ -116,7 +116,7 @@ test('a worker\'s question comes up through the orchestrator\'s task, and the re
   assert.deepEqual(steps, ['/a team', '/a/seats ask', '/a team'], 'a step is logged when its call is answered');
 });
 
-test('an action that stops for the person runs only after a yes; any other reply is a no the model reads', async () => {
+test('an action that stops for the person runs only after a yes replying to it; a no replying to it is a no the model reads', async () => {
   const paid: (string | undefined)[] = [];
   const pay = () =>
     tool('pay', (_args, ctx): ToolResult => {
@@ -130,7 +130,7 @@ test('an action that stops for the person runs only after a yes; any other reply
   runner.start(no);
   await until(no, 'waiting_user');
   assert.equal(task(no)?.pendingQuestion, 'Pay $12?');
-  runner.deliver(no, 'not today');
+  runner.deliver(no, 'not today', { direct: true });
   await runner.idle();
   assert.match(task(no)?.answer ?? '', /^rejected: The person said no: not today/);
   assert.deepEqual(paid, []);
@@ -138,7 +138,7 @@ test('an action that stops for the person runs only after a yes; any other reply
   const yes = create('yes');
   runner.start(yes);
   await until(yes, 'waiting_user');
-  runner.deliver(yes, 'Yes, go ahead');
+  runner.deliver(yes, 'Yes, go ahead', { direct: true });
   await runner.idle();
   assert.equal(task(yes)?.answer, 'paid');
   assert.deepEqual(paid, ['pay-1']);

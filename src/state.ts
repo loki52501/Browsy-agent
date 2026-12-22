@@ -58,6 +58,9 @@ export function reduce(state: State, event: Event): State {
         task.pendingQuestion = question;
       });
     }
+    case 'task.steered':
+      // The message moved the task on, but its question is still open.
+      return move(state, event, 'waiting_user');
     case 'task.message':
       // A message answers a waiting task; to a queued or running task it changes no status.
       return state.tasks.get(event.taskId)?.status === 'waiting_user' ? move(state, event, 'running') : state;
@@ -101,6 +104,8 @@ export function reduce(state: State, event: Event): State {
       state.models[event.role] = { ...event.choice };
       return state;
     case 'task.stop_requested':
+    case 'task.queued':
+    case 'browser.gone':
     case 'step.model':
     case 'anomaly':
       return state;

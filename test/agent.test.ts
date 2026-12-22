@@ -169,7 +169,7 @@ test('a tool that needs the person parks the session; approve runs that call aga
 
   assert.deepEqual(await session.result(), { kind: 'needs_you', question: 'Pay $12?' });
   assert.equal(session.status(), 'needs_you');
-  assert.deepEqual(session.waiting(), [{ id: 'pay-9', tool: 'pay', args: { amount: '$12' }, reason: 'paying', question: 'Pay $12?' }]);
+  assert.deepEqual(session.waiting().map(({ askedAt: _at, ...action }) => action), [{ id: 'pay-9', tool: 'pay', args: { amount: '$12' }, reason: 'paying', question: 'Pay $12?' }]);
   assert.equal(model.requests.length, 1, 'the model is not asked again while the person decides');
 
   session.approve('not-this-one');

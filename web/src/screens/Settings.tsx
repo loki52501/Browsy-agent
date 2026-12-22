@@ -8,7 +8,8 @@ type EndpointView = { name: string; kind: Kind; baseUrl: string | null; hasKey: 
 type Choice = { endpoint: string; model: string };
 type Price = { input: number; output: number; cacheRead: number | null; cacheWrite: number | null };
 type PriceRow = { model: string; builtIn: Price | null; owner: Price | null };
-type SettingsView = { endpoints: EndpointView[]; roles: Record<string, Choice>; pending: { name: string; kind: Kind; what: string; expiresAt: number } | null; owner: boolean; prices: PriceRow[] };
+type Limits = { tasksAtOnce: number; browsersAtOnce: number };
+type SettingsView = { endpoints: EndpointView[]; roles: Record<string, Choice>; pending: { name: string; kind: Kind; what: string; expiresAt: number } | null; owner: boolean; prices: PriceRow[]; limits: { saved: Limits; running: Limits } };
 
 const ROLE_TEXT: Record<string, string> = {
   lead: "Every agent of a request: the orchestrator, subordinates and workers.",
@@ -52,6 +53,7 @@ export function Settings() {
           <Roles view={d} onChanged={load.reload} />
           <Endpoints view={d} onChanged={load.reload} />
           <Prices view={d} onChanged={load.reload} />
+          <LimitsSheet view={d} onChanged={load.reload} />
         </div>
       )}
     </>
@@ -322,5 +324,50 @@ function PriceEditor({ row, onChanged }: { row: PriceRow; onChanged: () => void 
         </div>
       </td>
     </tr>
+  );
+}
+
+const LIMIT_FIELDS: [keyof Limits, string, string][] = [
+  ["tasksAtOnce", "Tasks at once", "Requests that run at the same time; more wait in a queue. A task whose orchestrator is asking you before any work has started does not count. Applies from the next start."],
+  ["browsersAtOnce", "Browsers at once", "Notte browsers open at the same time across all tasks; a worker over the limit waits its turn. Applies at the next browser that opens. Notte does not report a concurrency cap for this account (its usage API shows the plan only), so set this to what your plan allows."],
+];
+
+function LimitsSheet({ view, onChanged }: { view: SettingsView; onChanged: () => void }) {
+  const { saved, running } = view.limits;
+  const [values, setValues] = useState<Record<string, string>>(Object.fromEntries(LIMIT_FIELDS.map(([key]) => [key, String(saved[key])])));
+  const [error, setError] = useState<string | null>(null);
+  const changed = LIMIT_FIELDS.some(([key]) => values[key] !== String(saved[key]));
+  return (
+    <Sheet title="Limits" aside="how much runs at once">
+      <table className="data" aria-label="Limits">
+        <tbody>
+          {LIMIT_FIELDS.map(([key, label, about]) => (
+            <tr key={key}>
+              <td>
+                <b>{label}</b>
+                <div className="muted">{about}</div>
+                {running[key] !== saved[key] ? <div className="muted">Running with {running[key]} until the next start.</div> : null}
+              </td>
+              <td className="num">
+                <input className="input mono" style={{ width: 80, textAlign: "right" }} inputMode="numeric" aria-label={label} value={values[key] ?? ""} onChange={(e) => setValues({ ...values, [key]: e.target.value })} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {error ? <p style={{ color: "var(--brick)" }}>{error}</p> : null}
+      <button
+        className="btn small"
+        disabled={!changed}
+        onClick={async () => {
+          const body = Object.fromEntries(LIMIT_FIELDS.map(([key]) => [key, Number(values[key])]));
+          const err = await post("/api/settings/limits", body);
+          setError(err);
+          if (!err) onChanged();
+        }}
+      >
+        Save
+      </button>
+    </Sheet>
   );
 }

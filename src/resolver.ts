@@ -1,4 +1,5 @@
 // Which task does an incoming message belong to.
+import { bareYesNo } from './replies.ts';
 import { isOpen } from './state.ts';
 import type { Inbound, Judge, Resolution, State, Task, TaskId } from './contracts.ts';
 
@@ -32,7 +33,8 @@ export async function resolve(inbound: Inbound, state: State, judge: Judge | und
   if (open.length === 0) return { kind: 'new' };
 
   const ask: Resolution = { kind: 'ask', candidates: open.map((task) => task.id) };
-  if (!judge) return ask;
+  // A bare yes or no names no task: guessing one could approve the wrong task's stop.
+  if (!judge || (open.length >= 2 && bareYesNo(inbound.text))) return ask;
 
   let verdict: { taskId?: TaskId; confidence: number };
   try {
