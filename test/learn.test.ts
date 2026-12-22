@@ -38,9 +38,14 @@ test('a struggle on a site becomes a recipe that the next task on that site uses
 
   // The Trace screen's API shows both tasks and the repair, and task 2's worker used the recipe.
   const api = async <T>(path: string): Promise<T> => (await fetch(`${run.service.panelUrl}/monitor/api${path}`)).json() as Promise<T>;
-  const traces = await api<TracesResponse>('/traces');
   const [second, first] = [...run.service.store.state().tasks.values()].sort((a, b) => b.createdAt - a.createdAt);
   assert.ok(first && second);
+  // A trace is listed once its summary is written, which happens just after its task ends.
+  let traces = await api<TracesResponse>('/traces');
+  for (const deadline = Date.now() + 10_000; !traces.items.some((s) => s.traceId === second.id) && Date.now() < deadline; ) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    traces = await api<TracesResponse>('/traces');
+  }
   const fix = traces.items.find((s) => s.traceId.startsWith('fix-'));
   assert.ok(fix, traces.items.map((s) => s.traceId).join(', '));
   assert.ok([first.id, second.id].every((id) => traces.items.some((s) => s.traceId === id)));
