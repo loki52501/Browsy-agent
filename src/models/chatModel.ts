@@ -3,7 +3,7 @@
 //   https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create.md
 import type { ChatMessage, CompleteReply, CompleteRequest, Item, Model, ModelEndpoint, ModelSupports, Tool, Usage } from '../contracts.ts';
 import type { Price } from './items.ts';
-import { compactItems, resultText, toTurns, usageOf } from './items.ts';
+import { compactItems, resultText, shortenOld, toTurns, usageOf } from './items.ts';
 import { livePrice } from './prices.ts';
 
 export type ChatModelOptions = {
@@ -69,7 +69,7 @@ export class ChatModel implements Model {
     const started = this.#now();
     const reply = await this.#opts.endpoint.complete(this.#opts.model, {
       system: req.instructions + (req.output ? outputRule(req.output) : ''),
-      messages: toMessages(req.items),
+      messages: toMessages(shortenOld(req.items, req.tools)),
       tools: req.tools.map((tool) => ({ name: tool.name, description: tool.description, schema: tool.inputs })),
       signal: req.signal,
     });

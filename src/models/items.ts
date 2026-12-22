@@ -1,6 +1,6 @@
 // What every Model kind shares: the conversation shape a provider needs, how a tool result reads as text,
 // how a provider's own reply is kept for replay, cost from the price, and compaction.
-import type { CompleteReply, Item, Model, ToolResult, Usage } from '../contracts.ts';
+import type { CompleteReply, Item, Model, Tool, ToolResult, Usage } from '../contracts.ts';
 import { isRecord } from './http.ts';
 
 type ItemOf<K extends Item['kind']> = Extract<Item, { kind: K }>;
@@ -99,6 +99,66 @@ export function resultImages(result: ToolResult): ResultImage[] {
   const images = result.kind === 'ok' && isRecord(result.data) ? result.data.images : undefined;
   if (!Array.isArray(images)) return [];
   return images.flatMap((image) => (isRecord(image) && typeof image.mime === 'string' && typeof image.base64 === 'string' ? [{ mime: image.mime, base64: image.base64 }] : []));
+}
+
+/** A browser tool's result goes to the model whole for this many replies at least, and for at most twice as many. */
+export const KEEP_WHOLE = 5;
+
+/**
+ * The replies whose browser results are shortened once `replies` replies have been made. It is a multiple of
+ * KEEP_WHOLE, so it moves once every KEEP_WHOLE replies: between moves the conversation is only added to and
+ * stays in the provider's cache; at a move it changes from the first newly shortened result on.
+ */
+const shortenedUpTo = (replies: number): number => Math.max(0, Math.floor((replies - KEEP_WHOLE) / KEEP_WHOLE) * KEEP_WHOLE);
+
+/** A result as its first line, or the result itself when that would lose nothing or lose a picture or a tab list. */
+function shortened(result: ToolResult): ToolResult {
+  const data = result.kind === 'ok' && isRecord(result.data) ? result.data : undefined;
+  if (resultImages(result).length > 0 || data?.tabs !== undefined) return result;
+  const lines = resultText(result).text.split('\n');
+  if (lines.length <= 1) return result;
+  const line = `${lines[0]} … (shortened; ${lines.length - 1} more lines)`;
+  return result.kind === 'error' ? { kind: 'error', errorClass: result.errorClass, message: line.slice(result.errorClass.length + 2) } : { kind: 'ok', output: line };
+}
+
+/**
+ * The items as the model reads them: a browser tool's result more than KEEP_WHOLE replies old is cut to its
+ * first line, in batches (see shortenedUpTo), so a result once cut stays cut the same way. The session keeps
+ * every result whole. A reply's sealed reasoning is bound to what came before it, so a reply with a result
+ * before it that was cut after the reply was made goes through `unbind`, for a provider that must drop that reasoning.
+ */
+export function shortenOld(items: Item[], tools: Tool[], unbind?: (item: ItemOf<'reasoning'>) => Item): Item[] {
+  const browser = new Set(tools.filter((tool) => tool.family === 'browser').map((tool) => tool.name));
+  const calls = new Map<string, { reply: number; name: string }>();
+  const replyAt: number[] = [];
+  let replies = 0;
+  let inReply = false;
+  for (const [index, item] of items.entries()) {
+    const model = item.kind === 'reasoning' || item.kind === 'tool_call' || (item.kind === 'message' && item.role === 'assistant');
+    if (model && !inReply) replies++;
+    inReply = model;
+    replyAt[index] = replies;
+    if (item.kind === 'tool_call') calls.set(item.id, { reply: replies, name: item.name });
+  }
+  const upTo = shortenedUpTo(replies);
+  if (upTo === 0) return items;
+  const cut: number[] = [];
+  const out = items.map((item): Item => {
+    if (item.kind !== 'tool_result') return item;
+    const call = calls.get(item.callId);
+    if (!call || call.reply > upTo || !browser.has(call.name)) return item;
+    const result = shortened(item.result);
+    if (result === item.result) return item;
+    cut.push(call.reply);
+    return { ...item, result };
+  });
+  if (!unbind || cut.length === 0) return out;
+  return out.map((item, index) => {
+    if (item.kind !== 'reasoning') return item;
+    const reply = replyAt[index] ?? 0;
+    const then = shortenedUpTo(reply - 1);
+    return cut.some((r) => r > then && r < reply) ? unbind(item) : item;
+  });
 }
 
 export type Price = Model['price'];

@@ -20,7 +20,7 @@ import type { MemberRule, ToolPlan } from './claudeBrowser.ts';
 import { BROWSER_RULES, planTools, toolResultBlock } from './claudeBrowser.ts';
 import { isRecord, postJson } from './http.ts';
 import type { Price } from './items.ts';
-import { compactItems, countOf, mapSealed, NOT_RUN, resultText, sealReply, toTurns, usageOf } from './items.ts';
+import { compactItems, countOf, mapSealed, NOT_RUN, resultText, sealReply, shortenOld, toTurns, usageOf } from './items.ts';
 import { livePrice } from './prices.ts';
 
 export type ClaudeModelOptions = {
@@ -161,7 +161,8 @@ export class ClaudeModel implements Model {
         cache_control: { type: 'ephemeral' },
         ...(drop ? { thinking: { type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } } } : {}),
         ...(req.instructions ? { system: req.instructions } : {}),
-        messages: toMessages(req.items, plan),
+        // Old browser results go as their first line; a reply whose reasoning was bound to a result cut since loses that reasoning, as compact() does.
+        messages: toMessages(shortenOld(req.items, req.tools, (item) => mapSealed([item], PROVIDER, withoutThinking)[0] ?? item), plan),
         ...(req.tools.length > 0 ? { tools: presented(plan) } : {}),
         ...extra,
         ...(req.output ? { output_config: { ...(isRecord(extra.output_config) ? extra.output_config : {}), format: { type: 'json_schema', schema: closed(req.output) } } } : {}),

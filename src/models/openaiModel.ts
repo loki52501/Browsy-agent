@@ -10,7 +10,7 @@
 import type { CompleteReply, CompleteRequest, Item, Model, ModelSupports, Tool, ToolResult, Usage } from '../contracts.ts';
 import { isRecord, postJson } from './http.ts';
 import type { Price } from './items.ts';
-import { compactItems, countOf, NOT_RUN, resultImages, resultText, sealReply, toTurns, usageOf } from './items.ts';
+import { compactItems, countOf, NOT_RUN, resultImages, resultText, sealReply, shortenOld, toTurns, usageOf } from './items.ts';
 import { livePrice } from './prices.ts';
 
 export type OpenAIModelOptions = {
@@ -109,7 +109,7 @@ export class OpenAIModel implements Model {
       body: {
         model: this.#opts.model,
         instructions: req.instructions,
-        input: toInput(req.items),
+        input: toInput(shortenOld(req.items, req.tools)),
         ...(req.tools.length > 0 ? { tools: this.present(req.tools) } : {}),
         store: false,
         ...extra,
