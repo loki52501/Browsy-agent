@@ -572,9 +572,12 @@ export function pageSetFiles(this: Element | Document, files: { name: string; mi
 
 /**
  * The page as it stands now, as HTML: the live document, with each field's current value written
- * in, every password field blank, and scripts left out. What leaves the browser is only this text.
+ * in, every password field blank, and scripts left out. Each control carries its ref in
+ * data-browsy-ref. What leaves the browser is only this text.
  */
-export function pageHtml(_lib: PageLib) {
+export function pageHtml(lib: PageLib) {
+  // Every button, link and field gets its ref first, so a script reading the saved page can hand back a ref to click.
+  for (const el of lib.controls()) lib.refOf(el);
   const fields = 'input, textarea, select';
   const live = Array.from(document.querySelectorAll(fields));
   const copy = document.documentElement.cloneNode(true) as HTMLElement;

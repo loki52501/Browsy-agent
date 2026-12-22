@@ -53,7 +53,7 @@ export function computerTools(opts: { telemetry?: Telemetry } = {}): Tool[] {
   const savePage: Tool = {
     name: 'save_page',
     description:
-      'Save the page as it stands now to a file on your computer, to read with run_script. Use it for a long list such as search results or a table: one save and one short script give you the rows, instead of scrolling, filtering and reading the page. Password fields are saved blank.',
+      'Save the page as it stands now to a file on your computer, to read with run_script. Use it for a long list such as search results or a table: one save and one short script give you the rows, instead of scrolling, filtering and reading the page. Every button, link and field in the file carries its ref in a data-browsy-ref attribute, which click takes. Password fields are saved blank.',
     inputs: SAVE_INPUTS,
     family: 'browser',
     levels: ['worker'],

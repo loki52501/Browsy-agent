@@ -29,7 +29,7 @@ const PAGE = `<!doctype html><html><head><title>Flights</title></head><body>
 <div id="list"></div><div id="end" style="height:10px"></div>
 <script>
 let made = 0;
-const more = () => { for (let i = 0; i < 5 && made < 40; i++, made++) { const d = document.createElement('div'); d.className = 'card'; d.style.height = '300px'; d.textContent = 'Flight ' + (made + 1) + ' at ' + String(6 + (made % 10)).padStart(2, '0') + ':00'; document.getElementById('list').appendChild(d); } };
+const more = () => { for (let i = 0; i < 5 && made < 40; i++, made++) { const d = document.createElement('div'); d.className = 'card'; d.style.height = '300px'; d.textContent = 'Flight ' + (made + 1) + ' at ' + String(6 + (made % 10)).padStart(2, '0') + ':00'; const b = document.createElement('button'); b.textContent = 'Book'; b.onclick = ((n) => () => { document.querySelector('h1').textContent = 'Booking flight ' + n; })(made + 1); d.appendChild(b); document.getElementById('list').appendChild(d); } };
 more();
 addEventListener('scroll', () => { if (innerHeight + scrollY >= document.body.scrollHeight - 50) setTimeout(more, 100); });
 </script></body></html>`;
@@ -95,6 +95,11 @@ test('save_page saves the live page whole: scrolled to the end, typed values in,
     assert.equal((await browser.observe()).elements.find((e) => e.type === 'password')?.value ?? '', '(filled)', 'the live field still holds what was typed');
     const none = await savePage!.run({ name: 'first', scroll: 'none' }, ctxOf(browser, request.access));
     assert.equal(none.kind, 'ok');
+    // Each Book button carries its ref, and the worker clicks the 33rd row's ref straight from the file.
+    const refs = [...html.matchAll(/<button data-browsy-ref="(e\d+)">Book<\/button>/g)].map((m) => m[1]!);
+    assert.equal(refs.length, 40);
+    assert.equal((await browser.act({ tool: 'click', ref: refs[32]! })).ok, true);
+    assert.match((await browser.observe()).text, /Booking flight 33/);
   });
   await request.close();
   assert.ok(fake.execs.some((e) => e.command.join(' ') === 'rm -rf /work/s-1'), "the session's folder is deleted when the request ends");
