@@ -24,7 +24,7 @@ type UserFile = {
   notes: Record<string, StoredNote>;
   nameQuestion?: NameQuestion;
 };
-type HistoryLine = { session: SessionId; text: string; at: number };
+type HistoryLine = { session: SessionId; text: string; at: number; id?: number };
 
 /** The most hits one history search returns, newest first. */
 const HISTORY_HITS = 20;
@@ -38,6 +38,8 @@ type Backend = {
   append(line: HistoryLine): Promise<void>;
   /** The whole history, oldest first. */
   lines(): Promise<HistoryLine[]>;
+  /** Search by meaning (Postgres with embeddings): note paths and history row ids, nearest first. */
+  meaning?: { notes(query: string): Promise<string[]>; history(query: string): Promise<number[]> };
 };
 
 const EMPTY = (): UserFile => ({ profile: {}, preferences: {}, notes: {} });
@@ -101,9 +103,10 @@ create index if not exists browsy_history_chat on browsy_history (chat_id, id);
 `;
 
 /** One person's memory in Postgres. Every query names the chat id, so no call reaches another person's rows. */
-export function openPgUserMemory(opts: { db: Postgres; chatId: number; now?: () => number }): UserStore {
+export function openPgUserMemory(opts: { db: Postgres; chatId: number; now?: () => number; meaning?: Backend['meaning'] }): UserStore {
   const { db, chatId } = opts;
   return memoryOn(chatId, opts.now ?? Date.now, {
+    ...(opts.meaning ? { meaning: opts.meaning } : {}),
     async read() {
       const { rows } = await db.query<{ doc: UserFile }>('select doc from browsy_users where chat_id = $1', [chatId]);
       return rows[0]?.doc ?? EMPTY();
@@ -122,8 +125,8 @@ export function openPgUserMemory(opts: { db: Postgres; chatId: number; now?: () 
       await db.query('insert into browsy_history (chat_id, session, text, at) values ($1, $2, $3, $4)', [chatId, line.session, line.text, line.at]);
     },
     async lines() {
-      const { rows } = await db.query<{ session: string; text: string; at: string }>('select session, text, at from browsy_history where chat_id = $1 order by id', [chatId]);
-      return rows.map((row) => ({ session: row.session as SessionId, text: row.text, at: Number(row.at) }));
+      const { rows } = await db.query<{ id: string; session: string; text: string; at: string }>('select id, session, text, at from browsy_history where chat_id = $1 order by id', [chatId]);
+      return rows.map((row) => ({ id: Number(row.id), session: row.session as SessionId, text: row.text, at: Number(row.at) }));
     },
   });
 }
@@ -156,10 +159,12 @@ function memoryOn(chatId: number, now: () => number, store: Backend): UserStore 
 
     async searchNotes(query) {
       const terms = termsOf(query);
-      return Object.entries((await store.read()).notes)
-        .map(([path, note]): Note => ({ path, ...note }))
-        .filter((note) => matches(`${note.path}\n${note.content}`, terms))
-        .sort((a, b) => b.updatedAt - a.updatedAt);
+      const all = Object.entries((await store.read()).notes).map(([path, note]): Note => ({ path, ...note }));
+      const byWords = all.filter((note) => matches(`${note.path}\n${note.content}`, terms)).sort((a, b) => b.updatedAt - a.updatedAt);
+      // By meaning first, then by matching words; with no embeddings (or the call failing), by words alone.
+      const near = terms.length > 0 ? await nearest(() => store.meaning?.notes(query)) : [];
+      const byMeaning = near.flatMap((path) => all.filter((note) => note.path === path));
+      return [...byMeaning, ...byWords.filter((note) => !near.includes(note.path))];
     },
     async readNote(path) {
       const note = (await store.read()).notes[path];
@@ -179,14 +184,19 @@ function memoryOn(chatId: number, now: () => number, store: Backend): UserStore 
     async searchHistory(query) {
       const terms = termsOf(query);
       if (terms.length === 0) return [];
+      const near = await nearest(() => store.meaning?.history(query));
       const seen = new Map<SessionId, number>();
       const hits: HistoryHit[] = [];
+      const byMeaning = new Map<number, HistoryHit>();
       for (const entry of await store.lines()) {
         const item = seen.get(entry.session) ?? 0;
         seen.set(entry.session, item + 1);
-        if (matches(entry.text, terms)) hits.push({ session: entry.session, item, snippet: snippet(entry.text, terms) });
+        const hit = { session: entry.session, item, snippet: snippet(entry.text, terms) };
+        if (entry.id !== undefined && near.includes(entry.id)) byMeaning.set(entry.id, hit);
+        else if (matches(entry.text, terms)) hits.push(hit);
       }
-      return hits.reverse().slice(0, HISTORY_HITS);
+      // By meaning first (nearest first), then by matching words, newest first.
+      return [...near.flatMap((id) => byMeaning.get(id) ?? []), ...hits.reverse()].slice(0, HISTORY_HITS);
     },
     async remember(session, item) {
       await store.append({ session, text: textOf(item), at: item.at });
@@ -208,6 +218,16 @@ function memoryOn(chatId: number, now: () => number, store: Backend): UserStore 
       });
     },
   };
+}
+
+/** The search by meaning's answer, or none when it is not there or fails: then words alone decide. */
+async function nearest<T>(search: () => Promise<T[]> | undefined): Promise<T[]> {
+  try {
+    return (await search()) ?? [];
+  } catch (error) {
+    console.error(`Search by meaning failed; matching words instead: ${error instanceof Error ? error.message.slice(0, 200) : String(error)}`);
+    return [];
+  }
 }
 
 /** The words of an item a person could search for. Sealed reasoning is opaque, so it has none. */
@@ -265,3 +285,6 @@ function snippet(text: string, terms: string[]): string {
   const cut = text.slice(start, end).replace(/\s+/g, ' ').trim();
   return `${start > 0 ? '…' : ''}${cut}${end < text.length ? '…' : ''}`;
 }
+
+/** How a stored history line reads (history may be stored encrypted; see historyPlain's callers). */
+export const historyPlain = (_env: Record<string, string | undefined>) => (stored: string): string => stored;

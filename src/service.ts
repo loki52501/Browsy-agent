@@ -11,7 +11,8 @@ import { readConfig } from './config.ts';
 import { TERMINAL } from './contracts.ts';
 import type { EventStore, Inbound, Model, ModelChoice, Task, TaskId } from './contracts.ts';
 import { createGateway } from './gateway.ts';
-import { openPgUserMemory, openUserMemory, USER_TABLES, type UserStore } from './memory/userMemory.ts';
+import { historyPlain, openPgUserMemory, openUserMemory, USER_TABLES, type UserStore } from './memory/userMemory.ts';
+import { EMBEDDING_TABLES, meaningOf, openAiEmbedder, startEmbedding } from './memory/embeddings.ts';
 import { openPostgres } from './postgres.ts';
 import { ChatModel } from './models/chatModel.ts';
 import { ClaudeModel } from './models/claudeModel.ts';
@@ -137,10 +138,14 @@ export async function startService(env: Record<string, string | undefined>, log:
   const databaseUrl = env.DATABASE_URL?.trim();
   const db = databaseUrl ? await openPostgres(databaseUrl) : undefined;
   if (db) await db.query(USER_TABLES);
+  // Recall by meaning: with Postgres and an OpenAI key, notes and history are embedded in the background.
+  const embedder = db && env.OPENAI_API_KEY ? openAiEmbedder({ apiKey: env.OPENAI_API_KEY, ...(env.OPENAI_BASE_URL ? { baseUrl: env.OPENAI_BASE_URL } : {}) }) : undefined;
+  if (db && embedder) await db.query(EMBEDDING_TABLES);
+  const embedding = db && embedder ? startEmbedding({ db, embedder, plain: historyPlain(env), log }) : undefined;
   const users = new Map<number, UserStore>();
   const userOf = (chatId: number): UserStore => {
     let user = users.get(chatId);
-    if (!user) users.set(chatId, (user = db ? openPgUserMemory({ db, chatId }) : openUserMemory({ dataDir: config.dataDir, chatId })));
+    if (!user) users.set(chatId, (user = db ? openPgUserMemory({ db, chatId, ...(embedder ? { meaning: meaningOf(db, embedder, chatId) } : {}) }) : openUserMemory({ dataDir: config.dataDir, chatId })));
     return user;
   };
   const runner = createRunner({
@@ -305,7 +310,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   log(paired ? 'Telegram: listening.' : 'Telegram: pairing mode. Message the bot to get your chat id.');
   log(watching ? 'Watch and fix: on.' : 'Watch and fix: off (set BROWSY_WATCH=on).');
   log(monitor.mode === 'on' ? `Monitoring: on. Read it at ${panel.url}/monitor or with: node scripts/monitor-report.ts last` : 'Monitoring: off (MONITOR=off).');
-  log(db ? 'User memory: Postgres (DATABASE_URL).' : 'User memory: files under the data folder.');
+  log(db ? `User memory: Postgres (DATABASE_URL)${embedding ? ', recall by meaning on (text-embedding-3-large)' : ', recall by words'}.` : 'User memory: files under the data folder.');
 
   return {
     panelUrl: panel.url,
@@ -320,6 +325,7 @@ export async function startService(env: Record<string, string | undefined>, log:
       for (const stop of stopWatching) stop();
       await panel.close();
       await monitor.stop();
+      embedding?.stop();
       await db?.close();
       unmark();
       if (live) markInFlight(0, env);
