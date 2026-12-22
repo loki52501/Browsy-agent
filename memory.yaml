@@ -9,7 +9,7 @@ updated: 2026-12-22T12:00:00Z
 
 now:
   task: Part 1, recipes in place of coded learned tools
-  step: Option B run done (trace imax-2026-12-22T05-34-44-004Z) and reported; the stop it found (find capped at 20) fixed and checked on Cleartrip with Delhi; crew not rerun. browsy-build pushed. Next is the owner's call (rerun, or Part 2 piece 1 design).
+  step: Cleartrip done - 6 recipe replays (5 ok; Bangalore stops, Cleartrip lists Bengaluru) and the full request rerun with the fixed recipe (trace imax-2026-12-22T05-58-28-589Z - recipe ran to the end, worker 36 steps $1.21, 0 tool errors). Next is the owner's call (Part 2 piece 1 design).
   started: 2026-12-22
 
 next:
