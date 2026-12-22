@@ -19,6 +19,8 @@ const SETTLE_LOADING_MS = 10_000;
 const MAX_WAIT_S = 30;
 const FIND_CAP = 20;
 const FIND_MAX = 500;
+/** The most real mouse moves along one pointer path. */
+const REAL_MOVES = 6;
 const READ_TEXT_CHARS = 20_000;
 /** A zoomed region is enlarged until it is about this wide, at most four times. */
 const ZOOM_WIDTH = 1280;
@@ -82,7 +84,8 @@ function pngSize(base64: string): { width: number; height: number } {
 }
 
 /** One open tab and what its page is doing, so actions can wait for it to settle. */
-type Tab = { targetId: string; sessionId: string; inflight: Set<string>; loading: boolean; loadWaiters: Set<() => void>; mainFrame: string };
+/** `inflight` maps each open request to when it started. */
+type Tab = { targetId: string; sessionId: string; inflight: Map<string, number>; loading: boolean; loadWaiters: Set<() => void>; mainFrame: string };
 type TargetInfo = { targetId: string; type: string; url: string; title: string };
 
 /** What a handler hands back: nothing, a line for the agent, or a line with data. */
@@ -122,7 +125,7 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
         if (tab) listener(tab, params);
       });
     };
-    onTab('Network.requestWillBeSent', (tab, p) => tab.inflight.add(p.requestId));
+    onTab('Network.requestWillBeSent', (tab, p) => tab.inflight.set(p.requestId, Date.now()));
     onTab('Network.loadingFinished', (tab, p) => tab.inflight.delete(p.requestId));
     onTab('Network.loadingFailed', (tab, p) => tab.inflight.delete(p.requestId));
     onTab('Page.frameStartedLoading', (tab, p) => p.frameId === tab.mainFrame && (tab.loading = true));
@@ -140,7 +143,7 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
 
     const attachTab = async (targetId: string): Promise<Tab> => {
       const { sessionId } = await cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
-      const tab: Tab = { targetId, sessionId, inflight: new Set(), loading: false, loadWaiters: new Set(), mainFrame: targetId };
+      const tab: Tab = { targetId, sessionId, inflight: new Map(), loading: false, loadWaiters: new Set(), mainFrame: targetId };
       tabs.set(sessionId, tab);
       labelOf(targetId);
       await cdp.send('Page.enable', {}, sessionId);
@@ -152,6 +155,8 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
     const first = (await pageTargets())[0];
     let current = await attachTab(first ? first.targetId : (await cdp.send('Target.createTarget', { url: 'about:blank' })).targetId);
 
+    /** When the current action began: settle waits only for the requests started since. */
+    let actStarted = 0;
     const send = <T = any>(method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> => {
       if (!tabs.has(current.sessionId) && !cdp.isClosed()) return Promise.reject(new ActFailure('no_tab', 'This tab was closed. Use tabs to switch to another.'));
       return cdp.send<T>(method, params, current.sessionId, timeoutMs);
@@ -172,15 +177,21 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
       return { done, cancel: () => end(false) };
     };
 
-    /** Wait until no request is in flight for a moment, up to ~2 s, or longer while the main frame is loading. */
+    /**
+     * Wait until no request the action started is in flight for a moment, up to ~2 s, or longer while the
+     * main frame is loading. A request already open when the action began (analytics, a long poll) is not
+     * the action's doing, and on some sites never ends, so it does not hold the wait.
+     */
     const settle = async (): Promise<void> => {
       const tab = current;
       const started = Date.now();
+      const since = actStarted;
       await sleep(100);
       let quietSince = Date.now();
       for (;;) {
         const now = Date.now();
-        if (tab.loading || tab.inflight.size > 0) quietSince = now;
+        const busy = [...tab.inflight.values()].some((at) => at >= since);
+        if (tab.loading || busy) quietSince = now;
         else if (now - quietSince >= 250) return;
         if (now - started >= (tab.loading ? SETTLE_LOADING_MS : SETTLE_MS)) return;
         await sleep(50);
@@ -249,11 +260,18 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
       const ms = opts.pointer ? travelMs(Math.hypot(to.x - mouse.x, to.y - mouse.y)) : 0;
       if (opts.pointer) await drawPointer([mouse, ...path], ms, ring, opts.pointer);
       const started = Date.now();
-      for (const [index, point] of path.entries()) {
-        const due = started + (ms * (index + 1)) / path.length;
+      // The drawn pointer shows the whole path; the real mouse visits at most a few points of it, since a
+      // page with heavy mouse handlers takes ~200 ms over each one. Each is sent on its schedule without
+      // waiting for the reply (a round trip on a remote browser); they keep their order, and all are awaited at the end.
+      const every = Math.ceil(path.length / REAL_MOVES);
+      const real = path.filter((_, index) => (index + 1) % every === 0 || index === path.length - 1);
+      const sent: Promise<unknown>[] = [];
+      for (const [index, point] of real.entries()) {
+        const due = started + (ms * (index + 1)) / real.length;
         if (due > Date.now()) await new Promise((resolve) => setTimeout(resolve, due - Date.now()));
-        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, ...buttons });
+        sent.push(send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, ...buttons }));
       }
+      await Promise.all(sent);
       mouse = to;
     };
 
@@ -563,6 +581,7 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
       },
 
       async act(action: PageAction): Promise<PageResult<any>> {
+        actStarted = Date.now();
         try {
           const run = handlers[action.tool] as (action: PageAction) => Promise<Out>;
           const out = await run(action);

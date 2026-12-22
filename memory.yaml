@@ -9,7 +9,7 @@ updated: 2026-12-22T12:00:00Z
 
 now:
   task: Part 1, recipes in place of coded learned tools
-  step: Cleartrip done - 6 recipe replays (5 ok; Bangalore stops, Cleartrip lists Bengaluru) and the full request rerun with the fixed recipe (trace imax-2026-12-22T05-58-28-589Z - recipe ran to the end, worker 36 steps $1.21, 0 tool errors). Next is the owner's call (Part 2 piece 1 design).
+  step: Part 2 pieces 1-3 only (owner, 2026-12-22; 4-6 wait for the owner). Replay speed-up done (44.7 s -> 21.1 s). Next - show designs for pieces 1, 2, 3 and wait for approval; then build, then rerun the full Cleartrip request with a results-page time column.
   started: 2026-12-22
 
 next:
@@ -19,6 +19,9 @@ next:
   - Owner to decide: open a PR from browsy-build into main
 
 done:
+  - when: 2026-12-22
+    what: Replay speed - real mouse moves capped at 6 per path and sent without awaiting each reply; settle waits only for requests started by the action; the replayer reuses the page read after each step's check; onStep timing hook
+    proof: explore/flight/timing.ts on Cleartrip, no model - 44.7 s before (moves 19 s, settle 17 s at its 2 s cap with 3 never-ending requests) to 21.1 s after; npm test 400/400
   - when: 2026-12-22
     what: Option B crew run with the recipe library; learn-test flake root causes (fixer counted engine stale_ref as a core gap when stored past 25 ms; test read /traces before task 2's summary); choose search asks find for up to 500 results
     proof: crew run 368 s, worker 42 steps $1.68, total $1.73, use_recipe at worker step 2 stopped at step 10 of 11 (to "Delhi"); local repro test (25 links holding Delhi) fails before the cap fix and passes after; recipe try on Notte with Delhi ok; learn test under CPU burners 8/8 (was 13 of 17 failing); npm test 400/400

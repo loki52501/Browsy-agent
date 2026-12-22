@@ -15,6 +15,8 @@ export type ReplayerOptions = {
   waitMs?: number;
   /** Time between looks while waiting. Default 250 ms. */
   pollMs?: number;
+  /** Told how long each step took, from its start to the page check after it. */
+  onStep?: (step: number, ms: number) => void;
 };
 
 /** Thrown inside a replay when a step does not fit; caught once and turned into the stop. */
@@ -126,8 +128,15 @@ export function createReplayer(opts: ReplayerOptions = {}): Replayer {
         if (result.kind === 'needs_you') throw new Misfit(`it would need the person (${result.reason}): ${result.question} Do this step yourself`);
         if (result.kind === 'error') throw new Misfit(result.message.split('\n')[0] ?? result.errorClass);
       };
+      // The page as read after the last step's check: the next step starts from it instead of reading again.
+      let seen: Observation | undefined;
+      const fresh = async (): Promise<Observation> => {
+        const page = seen ?? (await browser.observe());
+        seen = undefined;
+        return page;
+      };
       const find = async (t: StepTarget): Promise<PageElement> => {
-        const found = findStrict((await browser.observe()).elements, t.role, value(t.name));
+        const found = findStrict((await fresh()).elements, t.role, value(t.name));
         if (typeof found === 'string') throw new Misfit(found);
         return found;
       };
@@ -156,7 +165,11 @@ export function createReplayer(opts: ReplayerOptions = {}): Replayer {
       };
 
       async function run(step: Step, previous: Step | undefined, index: number): Promise<void> {
-        if (ACTS.includes(step.kind)) before = (await browser.observe()).fp;
+        if (ACTS.includes(step.kind)) {
+          const page = await fresh();
+          before = page.fp;
+          seen = page;
+        }
         const opens = step.kind === 'type' || step.kind === 'click' ? chooseAfter(recipe.steps, index) : undefined;
         if (opens) already.set(opens, new Set((await search(value(opens.value))).map((f) => f.ref)));
         switch (step.kind) {
@@ -233,6 +246,7 @@ export function createReplayer(opts: ReplayerOptions = {}): Replayer {
 
       try {
         for (const [index, step] of recipe.steps.entries()) {
+          const began = Date.now();
           try {
             skipped &&= step.kind === 'wait_for';
             await run(step, recipe.steps[index - 1], index);
@@ -241,8 +255,9 @@ export function createReplayer(opts: ReplayerOptions = {}): Replayer {
             throw new Misfit(`Step ${index + 1} of ${recipe.steps.length} (${describeStep(step)}) does not fit: ${err.message}.`);
           }
           done = index + 1;
-          const page = await browser.observe();
+          const page = (seen = await browser.observe());
           if (!onSite(siteOf(page.url), site)) throw new Misfit(`Step ${index + 1} of ${recipe.steps.length} (${describeStep(step)}) left ${site} for ${page.url}.`);
+          opts.onStep?.(index + 1, Date.now() - began);
         }
         const page = await browser.observe();
         const success = successFor(recipe, inputs);
