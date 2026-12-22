@@ -4,7 +4,7 @@
 import type { BrowsyAgent } from './agent/agent.ts';
 import type { BrowsySession } from './agent/session.ts';
 import type { TeamHost } from './agent/team.ts';
-import type { BrowserProvider, EventStore, Item, PendingAction, Session, SessionEvent, SessionId, SessionResult, Task, TaskControl, TaskId, ToolResult } from './contracts.ts';
+import type { AgentComputer, BrowserProvider, EventStore, Item, PendingAction, Session, SessionEvent, SessionId, SessionResult, Task, TaskControl, TaskId, ToolResult } from './contracts.ts';
 import { TERMINAL } from './contracts.ts';
 import { NOOP_TELEMETRY, type Telemetry } from './monitor/Telemetry.ts';
 
@@ -52,6 +52,8 @@ export function createRunner(deps: {
   telemetry?: Telemetry;
   /** Told every item of every session of a task, as it happens. */
   onItem?: (task: Task, session: SessionId, item: Item) => void;
+  /** The task's use of its owner's computer, closed when the task ends. */
+  computer?: (task: Task) => { access: AgentComputer; close(): Promise<void> };
 }): Runner {
   const { store } = deps;
   const telemetry = deps.telemetry ?? NOOP_TELEMETRY;
@@ -109,8 +111,9 @@ export function createRunner(deps: {
     store.append({ type: 'task.started', taskId });
     const task = store.state().tasks.get(taskId);
     if (!task) return { kind: 'failed', error: 'task vanished' };
+    const computer = deps.computer?.(task);
     try {
-      const session = deps.agent(task).start(task.request, { browser: browserFor(taskId), signal: running.abort.signal, slug: task.title });
+      const session = deps.agent(task).start(task.request, { browser: browserFor(taskId), signal: running.abort.signal, slug: task.title, ...(computer ? { computer: computer.access } : {}) });
       running.session = session;
       for (const text of mail.get(taskId) ?? []) session.send(text);
       mail.delete(taskId);
@@ -120,6 +123,9 @@ export function createRunner(deps: {
     } catch (error) {
       if (running.abort.signal.aborted) return { kind: 'stopped', by: 'you' };
       return { kind: 'failed', error: error instanceof Error ? error.message : String(error) };
+    } finally {
+      // The request's folders on the computer go now; the machine pauses when the owner has no other request open.
+      await computer?.close().catch((error: unknown) => console.error(`Could not close the computer of task ${taskId}:`, error));
     }
   };
 

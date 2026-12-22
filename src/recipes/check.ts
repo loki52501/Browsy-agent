@@ -4,7 +4,10 @@
 import type { ActResult, BrowserSession, CheckResult, Observation, Recipe, Step, StepValue } from '../contracts.ts';
 import { siteOf } from '../monitor/model.ts';
 
-export type Refusal = 'paying' | 'password' | 'sending' | 'deleting' | 'other_host' | 'not_one_site' | 'needs_computer' | 'optional';
+export type Refusal = 'paying' | 'password' | 'sending' | 'deleting' | 'other_host' | 'not_one_site' | 'bad_path' | 'optional';
+
+/** A path inside the session's folder: letters, digits, dot, dash and underscore, in folders, never "..". */
+const SAFE_PATH = /^(?!.*\.\.)[A-Za-z0-9_-][A-Za-z0-9._-]*(\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/;
 
 /** A target name that dismisses something: what an optional click may be on. */
 export const DISMISSES = /\b(close|dismiss|not now|no thanks|no thank you|skip|later|got it)\b|^\s*[x×✕✖]\s*$/;
@@ -29,7 +32,7 @@ const WHY: Record<Refusal, string> = {
   deleting: 'it deletes something',
   other_host: 'it reaches another site',
   not_one_site: 'a recipe is for one site only for now',
-  needs_computer: "it needs the agent's computer, which is not built yet",
+  bad_path: 'a saved file needs a plain relative path such as pages/results.html',
   optional: 'only a click that dismisses something, such as a pop-up\'s close button, may be optional',
 };
 
@@ -84,7 +87,8 @@ export function safetyCheck(recipe: Pick<Recipe, 'scope' | 'steps' | 'test' | 'i
   if (!site) return refuse('not_one_site', recipe.scope.kind);
   if (!onSite(siteOf(recipe.test.startUrl), site)) return refuse('other_host', recipe.test.startUrl);
   for (const [index, step] of recipe.steps.entries()) {
-    if (step.kind === 'run_script' || step.kind === 'save_file') return refuse('needs_computer', `step ${index + 1}, ${step.kind}`);
+    // A script is text for the agent's computer; it never runs here. A saved file stays in the session's folder.
+    if (step.kind === 'save_file' && !SAFE_PATH.test(step.path)) return refuse('bad_path', `step ${index + 1}, ${step.path.slice(0, 80)}`);
     // The shape allows optional on click only; data that skipped the parser is held to it here.
     if ('optional' in step && step.optional !== undefined) {
       const name = step.kind === 'click' && 'text' in step.target.name ? step.target.name.text : '';

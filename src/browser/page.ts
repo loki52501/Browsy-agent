@@ -43,6 +43,8 @@ export type PageAction =
   /** `cap` raises the number of results from the usual 20, up to 500: a recipe's choose needs them all. */
   | { tool: 'find'; query: string; cap?: number }
   | { tool: 'read_text'; offset?: number }
+  /** The page as it stands now as HTML, password fields blank; `scrollToEnd` first scrolls until the page stops growing, then back. */
+  | { tool: 'html'; scrollToEnd?: boolean }
   | { tool: 'tabs'; op: 'list' | 'new' | 'switch' | 'close'; tab?: string; url?: string }
   | { tool: 'history'; direction: 'back' | 'forward' };
 
@@ -52,6 +54,7 @@ export type PageData = {
   screenshot: Shot;
   find: { total: number; found: Found[] };
   read_text: PageText;
+  html: { html: string; url: string; title: string; scrolls: number };
   tabs: TabInfo[];
 };
 

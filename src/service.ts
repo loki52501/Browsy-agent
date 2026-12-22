@@ -8,7 +8,7 @@ import { askName } from './channels/nameQuestion.ts';
 import { createTelegramChannel } from './channels/telegram.ts';
 import { readConfig } from './config.ts';
 import { TERMINAL } from './contracts.ts';
-import type { EventStore, Inbound, Model, ModelChoice, TaskId } from './contracts.ts';
+import type { EventStore, Inbound, Model, ModelChoice, Task, TaskId } from './contracts.ts';
 import { createGateway } from './gateway.ts';
 import { openUserMemory, type UserStore } from './memory/userMemory.ts';
 import { ChatModel } from './models/chatModel.ts';
@@ -23,6 +23,9 @@ import { coreTools } from './tools/index.ts';
 import { openBaselines } from './watch/baseline.ts';
 import { createFixer, FIXER_INSTRUCTIONS, FIXER_OUTPUT } from './watch/fixer.ts';
 import { siteKey } from './recipes/check.ts';
+import { createComputers } from './computer/computers.ts';
+import { createLease } from './computer/lease.ts';
+import { smolClient } from './jobs/smol.ts';
 import { openRecipeLibrary } from './recipes/library.ts';
 import { useRecipeTool } from './recipes/tool.ts';
 import { createRegistry } from './tools/registry.ts';
@@ -88,7 +91,12 @@ export async function startService(env: Record<string, string | undefined>, log:
   // The recipe library: a worker on a site gets its notes, and use_recipe listing its recipes. A recipe
   // is data that our replayer carries out; nothing in it runs as code here.
   const library = openRecipeLibrary({ file: join(config.dataDir, 'watch', 'recipes.jsonl'), onBadLine: (line) => log(`Recipe not loaded: ${line}`) });
-  const tools = createRegistry(coreTools({ filesDir }), {
+  // The agents' computers: a smol machine per person, paused between requests. Without smol, workers have none.
+  const computers = config.computer
+    ? createComputers({ smol: smolClient({ apiKey: config.computer.smolApiKey, ...(config.computer.smolBaseUrl ? { baseUrl: config.computer.smolBaseUrl } : {}) }), lease: createLease(), image: { type: 'smolmachine', reference: config.computer.image }, telemetry: monitor.telemetry })
+    : undefined;
+  await computers?.tidy().catch((error: unknown) => log(`Could not tidy the agents' computers: ${error instanceof Error ? error.message : String(error)}`));
+  const tools = createRegistry(coreTools({ filesDir, computer: computers !== undefined, telemetry: monitor.telemetry }), {
     recipeTool: (sites) => useRecipeTool(sites.flatMap((site) => library.recipesFor(site)), { record: (id, passed) => library.record(id, passed) }),
   });
   const siteNotes = (site: string): string[] => library.notes().filter((note) => siteKey(note.site) === siteKey(site)).map((note) => note.text);
@@ -105,6 +113,7 @@ export async function startService(env: Record<string, string | undefined>, log:
     agent: (task) =>
       createCrew({ tools, siteNotes, model: modelFor(task.model), outcome: createOutcome({ rubric: DEFAULT_RUBRIC, model: modelFor(store.state().models.judge) }), telemetry: monitor.telemetry }),
     telemetry: monitor.telemetry,
+    ...(computers ? { computer: (task: Task) => computers.forRequest({ kind: 'user', user: `tg-${task.channel.chatId}` }) } : {}),
     // What was said and done goes into the person's history, which searchHistory reads.
     onItem: (task, session, item) => void userOf(task.channel.chatId).remember(session, item).catch((err: unknown) => console.error(`Could not remember an item of task ${task.id}:`, err)),
   });

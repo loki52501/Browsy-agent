@@ -140,6 +140,12 @@ export function createReplayer(opts: ReplayerOptions = {}): Replayer {
         if (typeof found === 'string') throw new Misfit(found);
         return found;
       };
+      const computerOf = async () => {
+        if (!ctx.computer) throw new Misfit("it needs the agent's computer, which this replay does not have");
+        return ctx.computer.get().catch((error: unknown) => {
+          throw new Misfit(`the agent's computer cannot be used now: ${error instanceof Error ? error.message : String(error)}`);
+        });
+      };
       /** Elements anywhere on the page holding the words, with their places; beyond what the element list shows. */
       const search = async (query: string): Promise<Found[]> => {
         // All the results, not the usual 20: links already on the page that hold the value rank above plain text and would crowd a new option out.
@@ -238,9 +244,18 @@ export function createReplayer(opts: ReplayerOptions = {}): Replayer {
             const element = await find(step.target);
             return void reads.push(element.value ?? element.name);
           }
-          case 'save_file':
-          case 'run_script':
-            throw new Misfit("it needs the agent's computer, which is not built yet");
+          case 'save_file': {
+            const computer = await computerOf();
+            const read = (await browser.act({ tool: 'html', scrollToEnd: true } as unknown as Action)) as PageResult<{ html: string }>;
+            if (!read.ok || !read.data) throw new Misfit(read.ok ? 'this browser cannot give its page as HTML' : read.message);
+            return computer.putFile(`${computer.folder(ctx.session)}/${step.path}`, read.data.html);
+          }
+          case 'run_script': {
+            const computer = await computerOf();
+            const ran = await computer.run(ctx.session, { language: step.language ?? 'python', script: step.script });
+            if (ran.exitCode !== 0) throw new Misfit(`the script ended with exit ${ran.exitCode}${ran.exitCode === 124 ? ' (still running after 60 s)' : ''}: ${ran.stderr.trim().slice(-300)}`);
+            return void reads.push(ran.stdout.trim().slice(0, 8192));
+          }
         }
       }
 

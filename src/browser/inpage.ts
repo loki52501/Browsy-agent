@@ -569,3 +569,31 @@ export function pageSetFiles(this: Element | Document, files: { name: string; mi
   input.dispatchEvent(new Event('change', { bubbles: true }));
   return { kind: 'set' as const, names: Array.from(input.files ?? []).map((f) => f.name), accept: input.accept };
 }
+
+/**
+ * The page as it stands now, as HTML: the live document, with each field's current value written
+ * in, every password field blank, and scripts left out. What leaves the browser is only this text.
+ */
+export function pageHtml(_lib: PageLib) {
+  const fields = 'input, textarea, select';
+  const live = Array.from(document.querySelectorAll(fields));
+  const copy = document.documentElement.cloneNode(true) as HTMLElement;
+  const copied = Array.from(copy.querySelectorAll(fields));
+  live.forEach((el, index) => {
+    const out = copied[index];
+    if (!out) return;
+    if (el instanceof HTMLInputElement) {
+      if (el.type === 'password') return void out.setAttribute('value', '');
+      if (el.type === 'checkbox' || el.type === 'radio') return void (el.checked ? out.setAttribute('checked', '') : out.removeAttribute('checked'));
+      if (el.type !== 'file') out.setAttribute('value', el.value);
+    } else if (el instanceof HTMLTextAreaElement) {
+      out.textContent = el.value;
+    } else if (el instanceof HTMLSelectElement) {
+      Array.from(out.querySelectorAll('option')).forEach((option, at) => (el.options[at]?.selected ? option.setAttribute('selected', '') : option.removeAttribute('selected')));
+    }
+  });
+  // A password the page wrote into an attribute, in any form: blank too.
+  copy.querySelectorAll('input[type="password" i]').forEach((el) => el.setAttribute('value', ''));
+  copy.querySelectorAll('script').forEach((el) => el.remove());
+  return { html: `<!doctype html>\n${copy.outerHTML}`, url: location.href, title: document.title };
+}

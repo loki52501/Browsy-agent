@@ -4,6 +4,11 @@
 //
 //   node explore/flight/crew.ts                          as the original run, no recipes
 //   node explore/flight/crew.ts <recipes.jsonl>          workers on a site are offered use_recipe from that library
+//   BROWSY_COMPUTER=on node explore/flight/crew.ts ...   workers also get a computer (save_page, run_script) on smol;
+//                                                        the machine is deleted after the run
+import { createComputers, ownerKey, type Owner } from '../../src/computer/computers.ts';
+import { createLease } from '../../src/computer/lease.ts';
+import { smolClient } from '../../src/jobs/smol.ts';
 import { openRecipeLibrary } from '../../src/recipes/library.ts';
 import { RULES, runCrew, runId } from '../imax/lib.ts';
 
@@ -18,7 +23,20 @@ const file = process.argv[2];
 const recipes = file ? openRecipeLibrary({ file, onBadLine: (line) => console.log(`Recipe not loaded: ${line}`) }) : undefined;
 if (recipes) console.log(`recipes offered: ${recipes.versions().filter((r) => r.on).map((r) => r.id).join(', ') || 'none'}`);
 
-const run = await runCrew('Flight BLR to DEL', REQUEST, { notes: RULES, checked: true, ...(recipes ? { recipes } : {}) });
+const smol = smolClient({ apiKey: process.env.SMOLMACHINES_API_KEY ?? '' });
+const owner: Owner = { kind: 'user', user: 'explore-flight' };
+const computer = process.env.BROWSY_COMPUTER === 'on' ? { computers: createComputers({ smol, lease: createLease(), image: { type: 'smolmachine', reference: process.env.BROWSY_COMPUTER_IMAGE ?? '' } }), owner } : undefined;
+let run;
+try {
+  run = await runCrew('Flight BLR to DEL', REQUEST, { notes: RULES, checked: true, ...(recipes ? { recipes } : {}), ...(computer ? { computer } : {}) });
+} finally {
+  // The run's machine is deleted, with its checkpoints, so the account holds nothing after it.
+  for (const machine of computer ? await smol.list(`browsy-owner=${ownerKey(owner)}`) : []) {
+    await smol.remove(machine.id).catch(() => undefined);
+    const all = (await (await fetch('https://api.smolmachines.com/v1/checkpoints', { headers: { authorization: `Bearer ${process.env.SMOLMACHINES_API_KEY}` } })).json()) as { checkpoints?: { id: string; machineId?: string }[] };
+    for (const cp of all.checkpoints ?? []) if (cp.machineId === machine.id) for (let n = 0; n < 20 && !(await smol.deleteCheckpoint(cp.id)); n++) await new Promise((r) => setTimeout(r, 2000));
+  }
+}
 console.log(`${run.result.kind} after ${run.wallSeconds}s, ${run.agents.length} agents, trace ${runId}`);
 console.log(JSON.stringify(run.summary));
 for (const a of run.agents) console.log(`${a.path} [${a.role}] ${a.outcome}, ${a.steps} steps, $${a.costUsd.toFixed(2)}`);

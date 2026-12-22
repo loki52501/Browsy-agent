@@ -31,6 +31,7 @@ import type {
   SessionId,
   SessionResult,
   SessionStatus,
+  AgentComputer,
   StartOptions,
   StepRecord,
   TaskMemory,
@@ -189,6 +190,8 @@ export class BrowsySession implements Session, TeamHost {
   private readonly now: () => number;
   private readonly above: BrowsySession | undefined;
   private readonly provider: BrowserProvider | undefined;
+  /** The request owner's computer, passed down to every agent of the request. */
+  readonly computer: AgentComputer | undefined;
   private readonly memory: TaskMemory;
   private readonly history: Item[] = [];
   private readonly past: Turn[] = [];
@@ -227,6 +230,7 @@ export class BrowsySession implements Session, TeamHost {
     this.above = parent;
     this.parent = parent?.id;
     this.provider = opts.browser ?? parent?.provider;
+    this.computer = opts.computer ?? parent?.computer;
     this.path = parent ? parent.admit(this, opts.slug ?? setup.spec.name) : `/${slugOf(opts.slug ?? 'root')}`;
     opts.signal?.addEventListener('abort', () => this.cancel(), { once: true });
     if (input.trim() !== '') this.send(input);
@@ -576,7 +580,7 @@ export class BrowsySession implements Session, TeamHost {
     // A recipe drives the browser too, so the page is read after it as after any browser tool.
     const browser = tool.family === 'browser' || tool.family === 'recipe' ? this.browser : undefined;
     const ran = await this.telemetry.span({ kind: 'tool', name: tool.name, site: siteOf(before?.url), attrs: this.who() }, async (span): Promise<{ result: ToolResult; record?: StepRecord; after?: Observation }> => {
-      const ctx: TeamContext = { session: this.id, path: this.path, level: this.level, signal, team: this, ...(this.browser ? { browser: this.browser } : {}), ...(approved ? { approved } : {}) };
+      const ctx: TeamContext = { session: this.id, path: this.path, level: this.level, signal, team: this, ...(this.browser ? { browser: this.browser } : {}), ...(this.computer ? { computer: this.computer } : {}), ...(approved ? { approved } : {}) };
       const result = await untilAborted(tool.run(call.args, ctx), signal).catch((error): ToolResult => {
         signal.throwIfAborted();
         return failure('tool_failed', messageOf(error));

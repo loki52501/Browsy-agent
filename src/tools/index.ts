@@ -5,12 +5,15 @@
 //             read_page read_text screenshot zoom tabs wait, and actions (several
 //             of these in one call)
 //   code      run_js (5 lines at most)                                               worker
+//   computer  save_page (browser family) run_script (code family), with a computer   worker
 //   you       ask_user hand_over                                                     all
 //   reading   read_file                                                              all
 //
 // The team family (start an agent, message it, wait) belongs to the agent module and is added there.
 import type { Tool, ToolRegistry } from '../contracts.ts';
 import { browserTools } from './browser.ts';
+import { computerTools } from './computer.ts';
+import type { Telemetry } from '../monitor/Telemetry.ts';
 import type { BrowserToolOptions } from './browser.ts';
 import { readingTools } from './reading.ts';
 import { createRegistry } from './registry.ts';
@@ -25,11 +28,15 @@ export { createRegistry, hostOf } from './registry.ts';
 export { renderChange, renderPage, renderPopup } from './render.ts';
 export { youTools } from './you.ts';
 
-export type CoreToolOptions = BrowserToolOptions;
+export type CoreToolOptions = BrowserToolOptions & {
+  /** The service gives agents a computer: workers get save_page and run_script. */
+  computer?: boolean;
+  telemetry?: Telemetry;
+};
 
 /** Every built-in tool. */
 export function coreTools(opts: CoreToolOptions): Tool[] {
-  return [...browserTools(opts), ...youTools(), ...readingTools(opts)];
+  return [...browserTools(opts), ...youTools(), ...readingTools(opts), ...(opts.computer ? computerTools({ telemetry: opts.telemetry }) : [])];
 }
 
 /** A registry that starts with the built-in tools. */

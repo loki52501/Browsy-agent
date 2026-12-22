@@ -42,6 +42,11 @@ const WORKER = [
   'When you have the answer, reply with it and call no tool. Give exactly what your task asked for, and say plainly what you could not do.',
 ];
 
+/** For a worker that has a computer (save_page and run_script among its tools). */
+const COMPUTER = [
+  'For a long list such as search results or a table, save the page with save_page and read it with one run_script that prints only the rows you need (Python has BeautifulSoup). save_page scrolls to the end itself, so the whole list is saved. Do not change the page\'s own filters or sort to read the list; filter in the script. If save_page or run_script says your computer cannot be used now, read the page the ordinary way.',
+];
+
 const team = (who: string): string[] => [
   `You have no browser. You get the work done through your team: ${who}`,
   'The team tool starts an agent and returns at once; its wait action gives you the answers. Start the agents that can work at the same time together, then wait for them.',
@@ -98,8 +103,9 @@ export function createCrew(opts: CrewOptions): BrowsyAgent {
   const { tools, model, telemetry } = opts;
   const atOnce = opts.atOnce ?? AT_ONCE;
   const instructions = (lines: string[]): string => [...lines, ...(opts.notes ? [opts.notes] : [])].join('\n');
+  const computer = tools.forLevel('worker').some((tool) => tool.name === 'save_page');
   const worker = new SiteWorker(
-    { name: 'worker', level: 'worker', instructions: instructions(WORKER), model, tools: tools.forLevel('worker'), team: { on: false } },
+    { name: 'worker', level: 'worker', instructions: instructions(computer ? [...WORKER, ...COMPUTER] : WORKER), model, tools: tools.forLevel('worker'), team: { on: false } },
     { telemetry },
     tools,
     opts.siteNotes ?? (() => []),

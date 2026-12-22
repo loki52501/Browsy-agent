@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import type { Observation, PageElement } from '../contracts.ts';
 import { CdpError, connectCdp } from './cdp.ts';
 import type { CdpClient } from './cdp.ts';
-import { pageClearRest, pageFind, pageLib, pageObserve, pagePoint, pageSelectContents, pageSelectOption, pageSetFiles, pageSetValue, pageText, pageTouch } from './inpage.ts';
+import { pageClearRest, pageFind, pageHtml, pageLib, pageObserve, pagePoint, pageSelectContents, pageSelectOption, pageSetFiles, pageSetValue, pageText, pageTouch } from './inpage.ts';
 import type { PageLib } from './inpage.ts';
 import { parseKeys } from './keys.ts';
 import type { KeyPress } from './keys.ts';
@@ -19,6 +19,9 @@ const SETTLE_LOADING_MS = 10_000;
 const MAX_WAIT_S = 30;
 const FIND_CAP = 20;
 const FIND_MAX = 500;
+/** How many times save_page scrolls to the end before it takes the page as it is, and the pause after each. */
+const HTML_SCROLLS = 60;
+const HTML_GROW_MS = 1500;
 /** The most real mouse moves along one pointer path. */
 const REAL_MOVES = 6;
 const READ_TEXT_CHARS = 20_000;
@@ -510,6 +513,30 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
       async find({ query, cap }) {
         if (!query.trim()) throw new ActFailure('bad_args', 'find needs words to look for.');
         return { data: await inPage(pageFind, query, Math.min(Math.max(cap ?? FIND_CAP, 1), FIND_MAX)) };
+      },
+      async html({ scrollToEnd }) {
+        let scrolls = 0;
+        if (scrollToEnd) {
+          // A list that builds its cards as you scroll (Cleartrip shows 11 of 231 at load) is only whole at the end.
+          const height = 'document.documentElement.scrollHeight';
+          const from = Number(await evaluate('scrollY'));
+          let last = Number(await evaluate(height));
+          while (scrolls < HTML_SCROLLS) {
+            await evaluate(`scrollTo(0, ${height})`);
+            scrolls++;
+            await settle();
+            // More cards may come a moment after the requests end: watch the height a little before calling it the end.
+            let now = Number(await evaluate(height));
+            for (const until = Date.now() + HTML_GROW_MS; now <= last && Date.now() < until; ) {
+              await sleep(250);
+              now = Number(await evaluate(height));
+            }
+            if (now <= last) break;
+            last = now;
+          }
+          await evaluate(`scrollTo(0, ${from})`);
+        }
+        return { data: { ...(await inPage(pageHtml)), scrolls } };
       },
       async read_text({ offset }) {
         return { data: await inPage(pageText, Math.max(0, Math.round(offset ?? 0)), READ_TEXT_CHARS) };

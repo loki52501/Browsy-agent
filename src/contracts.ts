@@ -291,6 +291,20 @@ export type ToolResult =
 export type CheckResult = { ok: true } | { ok: false; message: string };
 
 /** What a tool may use while it runs. Supplied by the session; telemetry is wrapped around it. */
+/** A script for the agent's computer. It runs there, never in the service. */
+export type ComputerScript = { language: 'python' | 'node' | 'sh'; script: string; timeoutSeconds?: number };
+
+/** The agent's computer (src/computer) as a tool reaches it: one smol machine for the request's owner. */
+export interface AgentComputer {
+  /** Rejects with the reason when the computer cannot be had now (the machine is busy, or smol is out of reach). */
+  get(): Promise<{
+    folder(session: string): string;
+    run(session: string, script: ComputerScript): Promise<{ stdout: string; stderr: string; exitCode: number; durationMs: number }>;
+    putFile(path: string, body: string | Uint8Array): Promise<void>;
+    getFile(path: string): Promise<string | null>;
+  }>;
+}
+
 export type ToolContext = {
   session: SessionId;
   path: string;
@@ -300,6 +314,8 @@ export type ToolContext = {
   browser?: BrowserSession;
   /** Set when the person said yes to this exact action (see Session.approve). */
   approved?: string;
+  /** The request owner's computer; absent when the service has none. */
+  computer?: AgentComputer;
 };
 
 export interface Tool<A extends Record<string, unknown> = Record<string, unknown>> {
@@ -435,7 +451,7 @@ export interface Session {
   result(): Promise<SessionResult>;
 }
 
-export type StartOptions = { parent?: Session; slug?: string; signal?: AbortSignal; browser?: BrowserProvider };
+export type StartOptions = { parent?: Session; slug?: string; signal?: AbortSignal; browser?: BrowserProvider; computer?: AgentComputer };
 
 export interface Agent {
   readonly spec: AgentSpec;
@@ -555,10 +571,10 @@ export type Step =
   | { kind: 'wait_for'; target?: StepTarget; text?: StepValue }
   /** Adds the page's text, or one element's, to what the recipe returns. */
   | { kind: 'read'; target?: StepTarget }
-  /** The current page or a download, saved on the agent's computer (Part 2). */
+  /** The page as it stands, saved in the session's folder on the agent's computer, at a plain relative path. */
   | { kind: 'save_file'; path: string }
-  /** Script text run on the agent's computer, never in the service (Part 2). */
-  | { kind: 'run_script'; script: string };
+  /** Script text run on the agent's computer, never in the service. What it prints is added to what the recipe returns. Python unless said. */
+  | { kind: 'run_script'; script: string; language?: 'python' | 'node' | 'sh' };
 export type StepKind = Step['kind'];
 
 export type RecipeInput = { name: string; description: string; required: boolean };

@@ -113,7 +113,7 @@ test('recipe content that would set a sentinel if run goes through every recipe 
   const parsed = parseRecipeDraft(JSON.parse(JSON.stringify(draft)));
   assert.equal(parsed.ok, true, parsed.ok ? '' : parsed.message);
   for (const step of steps) describeStep(step);
-  assert.equal(safetyCheck(draft).ok, false, 'run_script is refused until the computer exists');
+  assert.match(String((safetyCheck(draft) as { message?: string }).message), /bad_path/, 'the save_file path made of code is refused');
   successFor(draft, { code: payloads[4]! });
 
   // Stored, read back from the file, and offered to an agent.
@@ -133,11 +133,17 @@ test('recipe content that would set a sentinel if run goes through every recipe 
     assert.equal(used.kind, 'error');
     const direct = await createReplayer({ waitMs: 300 }).replay({ ...published, steps: steps.filter((s) => s.kind !== 'wait_for') }, { code: payloads[5]! }, ctx);
     assert.equal(direct.kind, 'error');
+    // The script step with a computer: its text goes to the computer as data, and nothing runs here.
+    const sent: string[] = [];
+    const computer = { get: async () => ({ folder: () => '/work/s', run: async (_s: string, script: { script: string }) => (sent.push(script.script), { stdout: '{}', stderr: '', exitCode: 0, durationMs: 1 }), putFile: async () => undefined, getFile: async () => null }) };
+    const scripted = await createReplayer({ waitMs: 300 }).replay({ ...published, steps: [{ kind: 'run_script', script: EXPLOIT }] }, { code: all }, { ...ctx, computer });
+    assert.equal(scripted.kind, 'error', 'the success text is not on the page');
+    assert.deepEqual(sent, [EXPLOIT], 'the script went to the computer as text');
   } finally {
     await browser.close();
   }
 
-  // Tested and admitted: the safety check refuses it before any browser opens.
+  // Tested and admitted: the safety check refuses it (the save_file path) before any browser opens.
   const admitted = await admit(draft, { library, browser: { name: 'never', open: () => Promise.reject(new Error('must not open')) } });
   assert.equal(admitted.verdict, 'fail');
   assert.equal(library.get(`not_code@2` as RecipeId)?.on, false);

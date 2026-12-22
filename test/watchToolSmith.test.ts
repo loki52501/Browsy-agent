@@ -149,6 +149,21 @@ test('the real Cleartrip run: the reads are left out though the page changed und
   ]);
 });
 
+test('a page saved and a script that worked become save_file and run_script steps, the whole script kept', async () => {
+  const store = createMemoryTelemetry();
+  const traces = catscanTraces(store);
+  const script = `import json\n${'# a long script\n'.repeat(20)}print(json.dumps([1]))`;
+  const trace = await traces.getTrace(
+    await recordRun(store, 'task-rows', [
+      { action: { tool: 'navigate', url: `${site.url}/` }, label: `navigate ${site.url}/`, effect: 'navigated' },
+      { action: { tool: 'save_page', name: 'Results' }, label: 'save_page: saved as pages/results.html (5 KB).', effect: 'scrolled' },
+      { action: { tool: 'run_script', language: 'python', script }, label: 'run_script: exit 0 in 0.4 s.' },
+    ]),
+  );
+  const draft = await createToolSmith({ traces }).fromWorkingRun(trace, { success: 'x', name: 'rows' });
+  assert.deepEqual(draft.steps.filter((s) => s.kind === 'save_file' || s.kind === 'run_script'), [{ kind: 'save_file', path: 'pages/results.html' }, { kind: 'run_script', script }]);
+});
+
 test('a recipe is only learned from a run that worked and whose steps can be repeated', async () => {
   const store = createMemoryTelemetry();
   const traces = catscanTraces(store);

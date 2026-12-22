@@ -227,8 +227,10 @@ test('the safety check reads the steps', () => {
   assert.match(refused({ steps: [{ kind: 'click', target: button('Send message') }] }), /sending/);
   assert.match(refused({ steps: [{ kind: 'click', target: button('Delete account') }] }), /deleting/);
   assert.match(refused({ inputs: [{ name: 'card_number', description: 'x', required: true }] }), /paying/);
-  assert.match(refused({ steps: [{ kind: 'run_script', script: 'ls' }] }), /needs_computer/);
-  assert.match(refused({ steps: [{ kind: 'save_file', path: 'a.html' }] }), /needs_computer/);
+  // A script is text for the agent's computer and a saved file stays in the session's folder.
+  assert.deepEqual(safetyCheck({ ...ok, steps: [{ kind: 'run_script', script: 'print(1)' }, { kind: 'save_file', path: 'pages/a.html' }] }), { ok: true });
+  assert.match(refused({ steps: [{ kind: 'save_file', path: '../a.html' }] }), /bad_path/);
+  assert.match(refused({ steps: [{ kind: 'save_file', path: '/etc/passwd' }] }), /bad_path/);
   // optional is only for a click that dismisses something.
   assert.deepEqual(safetyCheck({ ...ok, steps: [{ kind: 'click', target: button('close (icon)'), optional: true }] }), { ok: true });
   assert.deepEqual(safetyCheck({ ...ok, steps: [{ kind: 'click', target: button('Not now'), optional: true }] }), { ok: true });

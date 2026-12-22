@@ -19,6 +19,7 @@ import { createMonitor } from '../../src/monitor/index.ts';
 import type { SpanRecord, TraceSummary } from '../../src/monitor/model.ts';
 import type { openRecipeLibrary } from '../../src/recipes/library.ts';
 import { useRecipeTool } from '../../src/recipes/tool.ts';
+import type { Computers, Owner } from '../../src/computer/computers.ts';
 import { coreTools } from '../../src/tools/index.ts';
 import { createRegistry } from '../../src/tools/registry.ts';
 
@@ -99,7 +100,7 @@ async function agentRows(traceId: string): Promise<AgentRow[]> {
  * Gives `request` to a fresh crew and follows it to its answer, as one trace. `notes` goes into every
  * agent's instructions; `recipes` offers workers use_recipe from that library. Stops the monitor when the run is over, so call it once per process.
  */
-export async function runCrew(name: string, request: string, opts: { notes?: string; checked?: boolean; recipes?: ReturnType<typeof openRecipeLibrary> } = {}): Promise<CrewRun> {
+export async function runCrew(name: string, request: string, opts: { notes?: string; checked?: boolean; recipes?: ReturnType<typeof openRecipeLibrary>; computer?: { computers: Computers; owner: Owner } } = {}): Promise<CrewRun> {
   const router = monitor.router(createRouter([parts.endpoint()]));
   const chat = new ChatModel({ endpoint: endpointOf(router, parts.endpoint().name), model: model.model });
   const browsers: string[] = [];
@@ -112,7 +113,7 @@ export async function runCrew(name: string, request: string, opts: { notes?: str
   );
   const crew = createCrew({
     // With a recipe library, a worker on a site is offered use_recipe listing that site's recipes, as in the service.
-    tools: createRegistry(coreTools({ filesDir: join(OUT, 'files') }), {
+    tools: createRegistry(coreTools({ filesDir: join(OUT, 'files'), computer: opts.computer !== undefined, telemetry: monitor.telemetry }), {
       ...(opts.recipes ? { recipeTool: (sites: string[]) => useRecipeTool(sites.flatMap((site) => opts.recipes!.recipesFor(site)), { record: (id, passed) => opts.recipes!.record(id, passed) }) } : {}),
     }),
     model: chat,
@@ -120,8 +121,10 @@ export async function runCrew(name: string, request: string, opts: { notes?: str
     ...(opts.checked ? { outcome: createOutcome({ rubric: DEFAULT_RUBRIC, model: chat }) } : {}),
     ...(opts.notes ? { notes: opts.notes } : {}),
   });
+  // With a computer, workers get save_page and run_script on the owner's smol machine, as in the service.
+  const machine = opts.computer?.computers.forRequest(opts.computer.owner);
   try {
-    const session = await monitor.telemetry.inTrace(runId, async () => crew.start(request, { browser, slug: name }));
+    const session = await monitor.telemetry.inTrace(runId, async () => crew.start(request, { browser, slug: name, ...(machine ? { computer: machine.access } : {}) }));
     const paths = new Map<string, string>([[session.id, session.path]]);
     const calls = new Map<string, Extract<Item, { kind: 'tool_call' }>>();
     for await (const event of session.events()) {
@@ -151,6 +154,7 @@ export async function runCrew(name: string, request: string, opts: { notes?: str
     await monitor.flush();
     return { result, wallSeconds: Math.round((Date.now() - started) / 1000), browsers, agents: await agentRows(runId), summary: (await monitor.store?.getSummary(runId)) ?? null };
   } finally {
+    await machine?.close().catch(() => undefined);
     await monitor.stop();
   }
 }

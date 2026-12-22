@@ -77,6 +77,15 @@ function stepFor(span: SpanRecord, action: Record<string, unknown>, built: Built
     return { kind: 'choose', target: at, value: { input } };
   }
   if (tool === 'scroll' && (action.direction === 'up' || action.direction === 'down')) return { kind: 'scroll', direction: action.direction };
+  // The computer's steps: the saved page by the name it was saved under, and the whole script from the span's payload.
+  if (tool === 'save_page' && typeof action.name === 'string') {
+    const name = action.name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'page';
+    return { kind: 'save_file', path: `pages/${name}.html` };
+  }
+  if (tool === 'run_script' && typeof action.script === 'string') {
+    const language = action.language === 'node' || action.language === 'sh' ? action.language : 'python';
+    return { kind: 'run_script', script: action.script, ...(language === 'python' ? {} : { language }) };
+  }
   throw new Error(`Step "${tool}" cannot be repeated by a recipe.`);
 }
 

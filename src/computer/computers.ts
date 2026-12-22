@@ -5,6 +5,7 @@
 //
 // Scripts written by a model run here, never in the service: the service only sends text and files.
 import { createHash } from 'node:crypto';
+import type { AgentComputer } from '../contracts.ts';
 import type { ExecResult, Machine, Smol, SmolNetwork, SmolSource } from '../jobs/smol.ts';
 import { SmolError } from '../jobs/smol.ts';
 import { NOOP_TELEMETRY, type Telemetry } from '../monitor/Telemetry.ts';
@@ -40,6 +41,12 @@ export interface Computers {
   release(owner: Owner): Promise<void>;
   /** At startup: machines left by a crash are paused (users) or deleted (jobs). */
   tidy(): Promise<void>;
+  /**
+   * One request's use of its owner's computer: got on first use, shared with the owner's other open
+   * requests. `close` deletes the folders of the request's sessions and, when no other request of the
+   * owner still has it open, releases the machine.
+   */
+  forRequest(owner: Owner, opts?: { priority?: Priority; waitMs?: number }): { access: AgentComputer; close(): Promise<void> };
 }
 
 export type ComputerOptions = {
@@ -78,6 +85,8 @@ export function createComputers(opts: ComputerOptions): Computers {
   const { smol, lease } = opts;
   const telemetry = opts.telemetry ?? NOOP_TELEMETRY;
   const held = new Map<string, Held>();
+  /** Open requests per owner: the machine is released when the last one closes. */
+  const open = new Map<string, number>();
   const pending = new Map<string, Promise<Held>>();
 
   const step = <T>(name: string, attrs: Record<string, unknown>, fn: () => Promise<T>): Promise<T> => telemetry.span({ kind: 'engine', name, attrs }, () => fn());
@@ -155,6 +164,8 @@ export function createComputers(opts: ComputerOptions): Computers {
         return exec(machine, { command: ['timeout', String(seconds), run, file], cwd: folder, timeoutSeconds: seconds + 10 });
       },
       async putFile(path, body) {
+        const folder = /^\/work\/[^/]+/.exec(path)?.[0];
+        if (folder) folders.add(folder);
         const parent = path.slice(0, path.lastIndexOf('/'));
         if (parent) await exec(machine, { command: ['mkdir', '-p', parent] });
         await smol.putFile(machine.id, path, body);
@@ -218,6 +229,36 @@ export function createComputers(opts: ComputerOptions): Computers {
       if (!entry) return;
       held.delete(key);
       await end(owner, entry);
+    },
+    forRequest(owner, call = {}) {
+      const key = ownerKey(owner);
+      open.set(key, (open.get(key) ?? 0) + 1);
+      const sessions = new Set<string>();
+      let used = false;
+      const self = this;
+      return {
+        access: {
+          async get() {
+            const computer = await self.for(owner, call);
+            used = true;
+            return {
+              // A session that asks for its folder is one whose folder this request deletes at the end.
+              folder: (session: string) => (sessions.add(session), computer.folder(session)),
+              run: (session: string, script: Script) => (sessions.add(session), computer.run(session, script)),
+              putFile: (path: string, body: string | Uint8Array) => computer.putFile(path, body),
+              getFile: (path: string) => computer.getFile(path),
+            };
+          },
+        },
+        async close() {
+          const left = (open.get(key) ?? 1) - 1;
+          if (left > 0) open.set(key, left);
+          else open.delete(key);
+          if (!used) return;
+          for (const session of sessions) await self.endSession(owner, session).catch(() => undefined);
+          if (left === 0) await self.release(owner);
+        },
+      };
     },
     async tidy() {
       for (const machine of await smol.list(`${LABEL}=computer`)) {

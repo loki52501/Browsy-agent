@@ -7,6 +7,7 @@ import { onSite, safetyCheck, siteOfRecipe } from './check.ts';
 import type { FileRecipeLibrary } from './library.ts';
 import type { RecipeDraft } from './parse.ts';
 import { createReplayer, type ReplayerOptions } from './replay.ts';
+import type { Computers } from '../computer/computers.ts';
 
 const RUNS = 3;
 
@@ -15,18 +16,22 @@ const RUNS = 3;
  * address, replays the recipe with the test's inputs, and reads the final page fresh. A recipe that
  * fails the safety check is not replayed at all.
  */
-export function createRecipeTest(deps: { recipe: Recipe; browser: BrowserProvider; signal?: AbortSignal; now?: () => number; replay?: ReplayerOptions }): RecipeTest {
+export function createRecipeTest(deps: { recipe: Recipe; browser: BrowserProvider; signal?: AbortSignal; now?: () => number; replay?: ReplayerOptions; computers?: Computers }): RecipeTest {
   const { recipe, browser } = deps;
   const now = deps.now ?? Date.now;
   const signal = deps.signal ?? new AbortController().signal;
   const replayer = createReplayer(deps.replay);
 
+  // A recipe that saves a page or runs a script gets a fresh machine for each run, deleted after it, so no run sees another's files.
+  const needsComputer = recipe.steps.some((step) => step.kind === 'save_file' || step.kind === 'run_script');
+
   async function attempt(n: number): Promise<string | null> {
+    const machine = needsComputer && deps.computers ? deps.computers.forRequest({ kind: 'job', job: `recipetest-${recipe.id}-${n}-${now()}` }, { priority: 'background' }) : undefined;
     const session = await browser.open(signal, { label: `test ${recipe.name}` });
     try {
       const opened = await session.act({ tool: 'navigate', url: recipe.test.startUrl });
       if (!opened.ok) return `Could not open ${recipe.test.startUrl}: ${opened.message}`;
-      const ctx: ToolContext = { session: `recipetest-${recipe.id}-${n}` as SessionId, path: `/recipetest/${recipe.name}`, level: 'worker', signal, browser: session };
+      const ctx: ToolContext = { session: `recipetest-${recipe.id}-${n}` as SessionId, path: `/recipetest/${recipe.name}`, level: 'worker', signal, browser: session, ...(machine ? { computer: machine.access } : {}) };
       const result = await replayer.replay(recipe, recipe.test.inputs, ctx);
       if (result.kind !== 'ok') return result.kind === 'error' ? (result.message.split('\n')[0] ?? result.errorClass) : `The replay answered ${result.kind}.`;
       const page = await session.observe();
@@ -35,6 +40,7 @@ export function createRecipeTest(deps: { recipe: Recipe; browser: BrowserProvide
       return null;
     } finally {
       await session.close().catch(() => undefined);
+      await machine?.close().catch(() => undefined);
     }
   }
 
@@ -63,9 +69,9 @@ export type Admission = { recipe: Recipe; runs: RecipeTestRun[]; verdict: 'pass'
  * version agents get. A draft that fails stays in the library as a draft, switched off, with its
  * runs returned to say why.
  */
-export async function admit(draft: RecipeDraft, deps: { library: FileRecipeLibrary; browser: BrowserProvider; signal?: AbortSignal; replay?: ReplayerOptions }): Promise<Admission> {
+export async function admit(draft: RecipeDraft, deps: { library: FileRecipeLibrary; browser: BrowserProvider; signal?: AbortSignal; replay?: ReplayerOptions; computers?: Computers }): Promise<Admission> {
   const published = await deps.library.publish({ ...draft, status: 'draft', on: false });
-  const test = createRecipeTest({ recipe: published, browser: deps.browser, signal: deps.signal, replay: deps.replay });
+  const test = createRecipeTest({ recipe: published, browser: deps.browser, signal: deps.signal, replay: deps.replay, ...(deps.computers ? { computers: deps.computers } : {}) });
   const runs = await test.run();
   const verdict = test.verdict(runs);
   if (verdict === 'fail') return { recipe: published, runs, verdict };

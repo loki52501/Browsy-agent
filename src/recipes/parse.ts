@@ -82,8 +82,9 @@ function step(value: unknown, where: string, inputs: Set<string>): Step {
       only(value, ['kind', 'path'], where);
       return { kind, path: text(value.path, `${where}.path`) };
     case 'run_script':
-      only(value, ['kind', 'script'], where);
-      return { kind, script: text(value.script, `${where}.script`) };
+      only(value, ['kind', 'script', 'language'], where);
+      if (value.language !== undefined && !['python', 'node', 'sh'].includes(String(value.language))) throw new Bad(`${where}.language must be python, node or sh.`);
+      return { kind, script: text(value.script, `${where}.script`), ...(value.language !== undefined ? { language: value.language as 'python' | 'node' | 'sh' } : {}) };
     default:
       throw new Bad(`${where}.kind must be one of go_to, click, type, choose, scroll, wait_for, read, save_file, run_script.`);
   }
