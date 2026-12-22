@@ -605,7 +605,8 @@ export type Flag = {
   severity: 'low' | 'medium' | 'high';
   /** Span ids that show it. */
   evidence: string[];
-  status: 'open' | 'fixing' | 'fixed' | 'dismissed';
+  /** fixed: a site note or recipe now covers it. reported: a bug report is kept for the owner. failed: no fix could be made (the log says why). */
+  status: 'open' | 'fixing' | 'fixed' | 'reported' | 'failed' | 'dismissed';
   at: number;
 };
 

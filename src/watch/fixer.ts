@@ -44,6 +44,10 @@ Find the one cause, then choose one kind of fix:
 - recipe: the agent found the way through a job this site always needs only after wasted steps, and the steps that worked can be saved and replayed. "change" names the recipe, its inputs and the steps it takes.
 - bug_report: Browsy's own code is at fault. A core tool failed, lied about what it did, or lacks something every site needs. "change" is the report: what failed, where, and what the core should do instead.
 
+A recipe replays only these steps: navigate, click, type, choose from a list, scroll, key presses, save_page and run_script, with reads and waits between them. It cannot replay run_js, save_responses, captcha, log_in or pay. If the way that worked needed any of those, choose site_note and write the way as a few steps the next agent can follow (which page, which button, which address the data comes from).
+
+Prefer site_note when telling the next agent is enough. The flags you are given may be several from one task: find the one lesson behind them.
+
 A recipe must never cover for a gap in the core. If a better core tool would have handled this on any site, set "coreGap" to true and choose bug_report.
 
 For a recipe, also give "recipe": its name in lower case with underscores, and "success", a short text the page shows once the recipe has done its job.

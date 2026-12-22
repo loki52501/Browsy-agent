@@ -6,7 +6,7 @@ import { useLoad } from "../lib/load.ts";
 import { panelGet, panelPost } from "../lib/panel.ts";
 import { href, Link } from "../lib/router.tsx";
 
-type Flag = { id: string; task: string; site?: string; kind: string; severity: "low" | "medium" | "high"; evidence: string[]; status: "open" | "fixing" | "fixed" | "dismissed"; at: number };
+type Flag = { id: string; task: string; site?: string; kind: string; severity: "low" | "medium" | "high"; evidence: string[]; status: "open" | "fixing" | "fixed" | "reported" | "failed" | "dismissed"; at: number };
 type RecipeRow = { id: string; name: string; version: number; site: string | null; description: string; status: "draft" | "trial" | "trusted" | "retired"; on: boolean; uses: number; passed: number; fix: string | null };
 type FixRow = {
   id: string;
@@ -26,7 +26,7 @@ type Note = { key: string; site: string; text: string; from?: string; at: number
 type FixerView = { on: boolean; flags: Flag[]; fixes: FixRow[]; recipes: RecipeRow[]; notes: Note[]; dropped: Note[] };
 
 const SEVERITY_TONE = { low: "neutral", medium: "needs", high: "failed" } as const;
-const FLAG_TONE = { open: "needs", fixing: "running", fixed: "done", dismissed: "neutral" } as const;
+const FLAG_TONE = { open: "needs", fixing: "running", fixed: "done", reported: "neutral", failed: "needs", dismissed: "neutral" } as const;
 /** A fix's status, in the words of what happened to it. */
 const FIX_STATUS = {
   proposed: { label: "proposed", tone: "needs" },

@@ -44,28 +44,43 @@ export function createRepair(deps: RepairDeps): Repair {
   };
   let queue: Promise<unknown> = Promise.resolve();
 
-  async function fixOne(flag: Flag): Promise<Fix> {
-    monitor.setStatus(flag.id, 'fixing');
+  /** One fix for a group of flags (one task, one site): every flag in it ends in a final state. */
+  async function fixOne(flag: Flag, group: Flag[]): Promise<Fix> {
+    const mark = (status: Flag['status']) => group.forEach((f) => monitor.setStatus(f.id, status));
+    mark('fixing');
     const evidence = await fixer.collect(flag);
     const diagnosis = await fixer.diagnose(evidence);
     let fix = save({ id: `fix-${randomUUID()}` as FixId, flag: flag.id, kind: diagnosis.kind, what: diagnosis.what, change: diagnosis.change, status: 'proposed' });
     const settle = (status: Fix['status'], flagStatus: Flag['status'], line: string): Fix => {
-      monitor.setStatus(flag.id, flagStatus);
+      mark(flagStatus);
       log(line);
       return save({ ...fix, status });
     };
+    // What the fixer learned is kept as a note for the next agent on the site when it cannot be a recipe.
+    const asNote = async (why: string): Promise<Fix> => {
+      settle('rejected', 'fixing', `Recipe from flag ${flag.id} not made (${why}); keeping it as a site note.`);
+      const text = `A way that worked: ${diagnosis.what} ${diagnosis.change}`.slice(0, 1500);
+      await library.addNote({ site: flag.site!, text, from: fix.id, at: Date.now() });
+      fix = save({ id: `fix-${randomUUID()}` as FixId, flag: flag.id, kind: 'site_note', what: diagnosis.what, change: text, status: 'accepted' });
+      return settle('accepted', 'fixed', `Site note for ${flag.site}: ${text}`);
+    };
 
-    if (fix.kind === 'bug_report') return settle('proposed', 'open', `Bug report from flag ${flag.id}: ${fix.change}`);
-    if (!flag.site) return settle('rejected', 'open', `Fix ${fix.id} needs a site, and flag ${flag.id} names none.`);
+    if (fix.kind === 'bug_report') return settle('proposed', 'reported', `Bug report from flag ${flag.id}: ${fix.change}`);
+    if (!flag.site) return settle('rejected', 'failed', `Fix ${fix.id} needs a site, and flag ${flag.id} names none.`);
     if (fix.kind === 'site_note') {
       await library.addNote({ site: flag.site, text: fix.change, from: fix.id, at: Date.now() });
       return settle('accepted', 'fixed', `Site note for ${flag.site}: ${fix.change}`);
     }
 
-    // A recipe, from the steps of the agent the flag points at.
+    // A recipe, from the steps of the agent the flags point at.
     const owner = evidence.run && agentsOf(evidence.run).find((agent) => agent.steps.some((step) => flag.evidence.includes(step.spanId)));
-    if (!evidence.run || !owner || !diagnosis.recipe) return settle('rejected', 'open', `Fix ${fix.id}: no agent run or recipe name to make a recipe from.`);
-    const draft = await deps.smith.fromWorkingRun(evidence.run, { success: diagnosis.recipe.success, name: diagnosis.recipe.name, description: fix.change, problem: fix.what, agent: owner.task.agent, fix: fix.id });
+    if (!evidence.run || !owner || !diagnosis.recipe) return asNote('no agent run or recipe name to make it from');
+    let draft;
+    try {
+      draft = await deps.smith.fromWorkingRun(evidence.run, { success: diagnosis.recipe.success, name: diagnosis.recipe.name, description: fix.change, problem: fix.what, agent: owner.task.agent, fix: fix.id });
+    } catch (err) {
+      return asNote(err instanceof Error ? err.message : String(err));
+    }
     fix = save({ ...fix, status: 'testing' });
     const admission = await telemetry.span({ kind: 'tool', name: 'recipe_test', site: flag.site, attrs: { recipe: draft.name, success: diagnosis.recipe.success, steps: draft.steps.length } }, async (span) => {
       const result = await admit(draft, { library, browser: deps.browser });
@@ -73,31 +88,30 @@ export function createRepair(deps: RepairDeps): Repair {
       if (result.verdict === 'fail') span.status('error', result.runs.find((run) => !run.passed)?.detail ?? 'failed');
       return result;
     });
-    if (admission.verdict === 'fail') return settle('rejected', 'open', `Recipe ${admission.recipe.id} failed its test: ${admission.runs.map((run) => run.detail).join('; ')}`);
+    if (admission.verdict === 'fail') return asNote(`it failed its test: ${admission.runs.map((run) => run.detail).join('; ')}`);
     return settle('accepted', 'fixed', `Recipe ${admission.recipe.id} passed 3 of 3 and is on for ${flag.site}.`);
   }
+
+  const RANK = { high: 0, medium: 1, low: 2 } as const;
 
   return {
     repair(task) {
       const run = queue.then(async () => {
         const done: Fix[] = [];
-        // Two flags on the same steps (a loop of failing clicks is also an error streak) get one fix.
-        const covered = new Map<string, Flag['status']>();
-        for (const flag of monitor.flags().filter((f) => f.task === task && f.status === 'open')) {
-          const earlier = flag.evidence.length > 0 && flag.evidence.every((span) => covered.has(span)) ? covered.get(flag.evidence[0]!) : undefined;
-          if (earlier) {
-            monitor.setStatus(flag.id, earlier);
-            continue;
-          }
-          const name = `Fix ${flag.kind} on ${flag.site ?? 'no site'}`;
+        // One fixer run per task and site: its flags (a loop is often a stall and over its time too) share one lesson.
+        const open = monitor.flags().filter((f) => f.task === task && f.status === 'open');
+        const sites = [...new Set(open.map((f) => f.site ?? ''))];
+        for (const site of sites) {
+          const group = open.filter((f) => (f.site ?? '') === site).sort((a, b) => RANK[a.severity] - RANK[b.severity]);
+          const lead = group[0]!;
+          const flag: Flag = { ...lead, evidence: [...new Set(group.flatMap((f) => f.evidence))] };
+          const name = `Fix ${group.map((f) => f.kind).join(', ')} on ${site || 'no site'}`;
           try {
-            const fix = await telemetry.trace({ traceId: `fix-${flag.id}`, name, agent: 'fixer', attrs: { flag: flag.id, task } }, () => fixOne(flag));
-            done.push(fix);
-            const status = monitor.flags().find((f) => f.id === flag.id)?.status ?? 'open';
-            for (const span of flag.evidence) covered.set(span, status);
+            done.push(await telemetry.trace({ traceId: `fix-${lead.id}`, name, agent: 'fixer', attrs: { flag: lead.id, flags: group.map((f) => f.id), task } }, () => fixOne(flag, group)));
           } catch (err) {
-            monitor.setStatus(flag.id, 'open');
-            log(`The fixer could not fix flag ${flag.id}: ${err instanceof Error ? err.message : String(err)}`);
+            // Never back to open: a failed fix says why, and the flag is not tried again on its own.
+            for (const f of group) monitor.setStatus(f.id, 'failed');
+            log(`The fixer could not fix flags ${group.map((f) => f.id).join(', ')}: ${err instanceof Error ? err.message : String(err)}`);
           }
         }
         return done;
