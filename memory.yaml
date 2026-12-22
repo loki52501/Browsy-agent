@@ -9,10 +9,10 @@ updated: 2026-12-22T16:30:00Z
 
 now:
   task: A-F spec (titles, memory across tasks, speed, questions/queueing, search first, asking when vague) on browsy-build; order A,B,C,D,E,F; commit each part, push when all six done, do NOT deploy (owner runs deploy-live.sh)
-  step: All six parts merged in order on browsy-build (A c0999a8, 9 e0be920, 12 c50e651, B 450e596, C 7c21bc3..d3bd01c, D 7fc817e, E e1027b7, F 0311b56), full suite 490/490, web build ok. Captcha fix (Notte auto-detect gives captcha_not_found on Fandango; now tries typed solves). Done-means runs in progress via scratchpad donemeans/harness.ts (masks live links; AWAY= answers no to hand-overs). Not pushed.
+  step: Pushed browsy-build and main (fast-forward) at cb2fc1f and deployed live at cb2fc1f (service active, panel 200). Owner decisions 2026-12-22 - the orchestrator decides search vs browser before any worker; a cookie/consent banner is never a question (ask_user refuses it). Open - cache-read share fell 67%->42% in the three-film rerun (3 tasks after split, plus item 13 shortening); owner has not chosen revert vs cut less often. Seven test-chat scenarios not run. Live env has no PARALLEL_API_KEY (workers get no web_search; orchestrator uses Anthropic server search).
   facts: live Anthropic key reaches 16 models incl. claude-opus-5-6, sonnet-5-6, haiku-5-5, fable-5-2; live OpenAI key 401. Chat record measured ~302 tokens after two short tasks, cap ~2,500
   started: 2026-12-22
-  live: at 08fc2ce; pay tool 1a2c88d not pushed; OpenAI key bad in browsy.env/models.json (owner to re-enter in Settings)
+  live: at cb2fc1f; OpenAI key bad in browsy.env/models.json (owner to re-enter in Settings)
 
 next:
   - Try the real Telegram bot on the new service, and ClaudeModel live once the Anthropic limit resets (2027-01-01)
