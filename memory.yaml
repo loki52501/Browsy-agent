@@ -9,7 +9,7 @@ updated: 2026-12-22T16:30:00Z
 
 now:
   task: A-F spec (titles, memory across tasks, speed, questions/queueing, search first, asking when vague) on browsy-build; order A,B,C,D,E,F; commit each part, push when all six done, do NOT deploy (owner runs deploy-live.sh)
-  step: Live at f3faeda (before a04e8fb; backup /home/admin/browsy-backups/20261222T180123Z; checks passed) (545/545) - includes 06fec52 (small talk as chat, task only when first browser opens, Notte proxies switch, login fields on one line) and the dream job (off until BROWSY_DREAM=on; browsy_dream_changes; /dream undo; Undo in CATScan). Open - owner to decide cleanup of a login reply recorded at 16:59. Fixer (BROWSY_WATCH) off on live.
+  step: Live at f3faeda (before a04e8fb; backup /home/admin/browsy-backups/20261222T180123Z; checks passed) (545/545) - includes 06fec52 (small talk as chat, task only when first browser opens, Notte proxies switch, login fields on one line) and the dream job (off until BROWSY_DREAM=on; browsy_dream_changes; /dream undo; Undo in CATScan). Open - owner to decide cleanup of a login reply recorded at 16:59. Fixer on live (BROWSY_WATCH=on added by owner request 2026-12-22, service restarted; env backup in /home/admin/browsy-backups).
   facts: live Anthropic key reaches 16 models incl. claude-opus-5-6, sonnet-5-6, haiku-5-5, fable-5-2; live OpenAI key 401. Chat record measured ~302 tokens after two short tasks, cap ~2,500
   started: 2026-12-22
   live: at f3faeda; OpenAI key bad in browsy.env/models.json (owner to re-enter in Settings)
