@@ -8,6 +8,8 @@ import { href, Link, navigate, setParams, useLocation } from "../lib/router.tsx"
 /** The screens ported so far. The rest of CATScan (Overview, Models, Tools, Channels, Store, System) joins here. */
 const NAV = [
   { path: "/monitor/traces", label: "Traces" },
+  { path: "/monitor/fixer", label: "Fixer" },
+  { path: "/monitor/dream", label: "Dream" },
   { path: "/monitor/settings", label: "Settings" },
 ] as const;
 

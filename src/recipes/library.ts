@@ -15,7 +15,12 @@ export type LibraryEntry =
   | { t: 'status'; id: RecipeId; status: RecipeStatus }
   | { t: 'score'; id: RecipeId; passed: boolean }
   | { t: 'on'; id: RecipeId | 'all'; on: boolean }
-  | { t: 'note'; note: SiteNote };
+  | { t: 'note'; note: SiteNote }
+  /** The owner took a bad note out (CATScan's Fixer screen): it stays in the log, and agents no longer get it. */
+  | { t: 'drop_note'; site: string; at: number; text: string; droppedAt: number };
+
+/** A site note the owner took out, and when. */
+export type DroppedNote = SiteNote & { droppedAt: number };
 
 export interface FileRecipeLibrary extends RecipeLibrary {
   get(id: RecipeId): Recipe | undefined;
@@ -25,16 +30,23 @@ export interface FileRecipeLibrary extends RecipeLibrary {
   versions(name?: string): Recipe[];
   /** False while the switch for all recipes is off. */
   allOn(): boolean;
-  /** Every site note, oldest first. */
+  /** Every site note still in use, oldest first. */
   notes(): SiteNote[];
+  /** Takes a note out, found by its site, time and text. False when no such note is in use. */
+  dropNote(note: Pick<SiteNote, 'site' | 'at' | 'text'>): Promise<boolean>;
+  /** The notes taken out, oldest first. */
+  dropped(): DroppedNote[];
 }
+
+const sameNote = (a: Pick<SiteNote, 'site' | 'at' | 'text'>, b: Pick<SiteNote, 'site' | 'at' | 'text'>): boolean => a.site === b.site && a.at === b.at && a.text === b.text;
 
 /** Kept in `file`, or in memory without one. A line that does not parse as a recipe is skipped and reported through `onBadLine`. */
 export function openRecipeLibrary(opts: { file?: LogPlace<LibraryEntry>; now?: () => number; onBadLine?: (message: string) => void } = {}): FileRecipeLibrary {
   const now = opts.now ?? Date.now;
   const log = openLog<LibraryEntry>(opts.file);
   const recipes = new Map<RecipeId, Recipe>();
-  const notes: SiteNote[] = [];
+  let notes: SiteNote[] = [];
+  const dropped: DroppedNote[] = [];
   let allOn = true;
 
   function apply(entry: LibraryEntry): void {
@@ -46,6 +58,12 @@ export function openRecipeLibrary(opts: { file?: LogPlace<LibraryEntry>; now?: (
       return void recipes.set(id, { ...parsed.value, id, version, score: { uses: Number(score?.uses) || 0, passed: Number(score?.passed) || 0 }, createdAt, status, on: on === true });
     }
     if (entry.t === 'note') return void notes.push(entry.note);
+    if (entry.t === 'drop_note') {
+      const gone = notes.find((n) => sameNote(n, entry));
+      if (!gone) return;
+      notes = notes.filter((n) => n !== gone);
+      return void dropped.push({ ...gone, droppedAt: entry.droppedAt });
+    }
     if (entry.t === 'on' && entry.id === 'all') return void (allOn = entry.on);
     const recipe = recipes.get(entry.id as RecipeId);
     if (!recipe) return;
@@ -115,5 +133,11 @@ export function openRecipeLibrary(opts: { file?: LogPlace<LibraryEntry>; now?: (
     versions: (name) => structuredClone([...recipes.values()].filter((r) => name === undefined || r.name === name)),
     allOn: () => allOn,
     notes: () => structuredClone(notes),
+    async dropNote(note) {
+      if (!notes.some((n) => sameNote(n, note))) return false;
+      write({ t: 'drop_note', site: note.site, at: note.at, text: note.text, droppedAt: now() });
+      return true;
+    },
+    dropped: () => structuredClone(dropped),
   };
 }

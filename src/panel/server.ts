@@ -16,6 +16,23 @@ export interface PanelSettings {
 
 /** The limits as saved, and the ones this process runs with. */
 export type LimitsView = { saved: Limits; running: Limits };
+
+type Done = { ok: boolean; message: string };
+
+/** CATScan's Fixer screen: the flags, fixes, recipes and site notes, and taking a bad note or recipe out. */
+export interface PanelWatch {
+  view(): Promise<FixerView>;
+  /** The note's key, as the view gives it. */
+  removeNote(key: string): Promise<Done>;
+  removeRecipe(name: string): Promise<Done>;
+}
+
+/** CATScan's Dream screen: the dream job's state and passes, and undoing one change or a whole pass. */
+export interface PanelDream {
+  view(): Promise<DreamView>;
+  undo(change: string): Promise<Done>;
+  undoPass(trace: string): Promise<Done>;
+}
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -26,6 +43,9 @@ import { fileURLToPath } from 'node:url';
 import { isOpen, modelChange } from '../state.ts';
 import type { Event, EventStore, ModelRouter, TaskControl, TaskId } from '../contracts.ts';
 import type { MonitorApi } from '../monitor/http/router.ts';
+import { scrub } from '../monitor/scrub.ts';
+import type { DreamView } from '../memory/dream.ts';
+import type { FixerView } from '../watch/view.ts';
 
 const PAGE_HEADERS = {
   'content-type': 'text/html; charset=utf-8',
@@ -76,8 +96,10 @@ export async function startPanel(opts: {
   screens?: string;
   /** The Settings screen's API: endpoints (keys never returned) and a change held for the owner's yes. */
   settings?: PanelSettings;
-  /** Undoes one dream change (CATScan's Trace screen). */
-  undoDream?: (change: string) => Promise<{ ok: boolean; message: string }>;
+  /** The Fixer screen's API. */
+  watch?: PanelWatch;
+  /** The Dream screen's API, and the Trace screen's undo of one dream change. */
+  dream?: PanelDream;
 }): Promise<{ url: string; close(): Promise<void> }> {
   const { store, control, router } = opts;
   const host = opts.host ?? '127.0.0.1';
@@ -226,13 +248,21 @@ export async function startPanel(opts: {
       return json(res, 200, { limits: opts.settings.setLimits(next) });
     }
 
-    if (path === '/api/dream/undo' && req.method === 'POST') {
-      if (!opts.undoDream) return json(res, 404, { error: 'The dream job is off.' });
-      if (!req.headers.origin) return json(res, 403, { error: 'Send this from the Trace screen.' });
+    if (path === '/api/watch' && req.method === 'GET') {
+      return opts.watch ? json(res, 200, scrub(await opts.watch.view()).value) : json(res, 404, { error: 'The Fixer screen is not available here.' });
+    }
+    if (path === '/api/dream' && req.method === 'GET') {
+      return opts.dream ? json(res, 200, scrub(await opts.dream.view()).value) : json(res, 404, { error: 'The Dream screen is not available here.' });
+    }
+    const write = WRITES[path];
+    if (write && req.method === 'POST') {
+      const port = write.port === 'watch' ? opts.watch : opts.dream;
+      if (!port) return json(res, 404, { error: `The ${write.screen} screen is not available here.` });
+      // A write must come from the panel's own page: a browser always sends Origin on a POST.
+      if (!req.headers.origin) return json(res, 403, { error: `Send this from the ${write.screen} screen.` });
       const body = (await readJson(req)) as Record<string, unknown> | null;
-      const change = typeof body?.change === 'string' ? body.change.trim() : '';
-      if (!change) return json(res, 400, { error: 'Send JSON {"change"}.' });
-      const done = await opts.undoDream(change);
+      const done = body && typeof body === 'object' ? await write.run(opts, body) : null;
+      if (!done) return json(res, 400, { error: `Send JSON ${write.shape}.` });
       return done.ok ? json(res, 200, { message: done.message }) : json(res, 409, { error: done.message });
     }
 
@@ -287,6 +317,16 @@ export async function startPanel(opts: {
     },
   };
 }
+
+const word = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+
+/** The Fixer and Dream screens' writes: each reads its body, or answers null for a body it cannot use. */
+const WRITES: Record<string, { port: 'watch' | 'dream'; screen: string; shape: string; run(opts: { watch?: PanelWatch; dream?: PanelDream }, body: Record<string, unknown>): Promise<Done> | null }> = {
+  '/api/dream/undo': { port: 'dream', screen: 'Dream', shape: '{"change"}', run: (o, b) => (word(b.change) ? o.dream!.undo(word(b.change)) : null) },
+  '/api/dream/undo-pass': { port: 'dream', screen: 'Dream', shape: '{"trace"}', run: (o, b) => (word(b.trace) ? o.dream!.undoPass(word(b.trace)) : null) },
+  '/api/watch/recipes/remove': { port: 'watch', screen: 'Fixer', shape: '{"name"}', run: (o, b) => (word(b.name) ? o.watch!.removeRecipe(word(b.name)) : null) },
+  '/api/watch/notes/remove': { port: 'watch', screen: 'Fixer', shape: '{"key"}', run: (o, b) => (word(b.key) ? o.watch!.removeNote(word(b.key)) : null) },
+};
 
 function json(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });

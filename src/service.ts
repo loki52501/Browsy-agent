@@ -16,7 +16,7 @@ import type { EventStore, Inbound, Model, ModelChoice, Task, TaskId } from './co
 import { createGateway } from './gateway.ts';
 import { openPgUserMemory, openUserMemory, USER_TABLES, type UserStore } from './memory/userMemory.ts';
 import { parseHistoryKey, unseal } from './memory/historyKey.ts';
-import { DREAM_TABLES, fileDreamLog, pgDreamLog, startDreaming, undoChange, undoPass } from './memory/dream.ts';
+import { DREAM_TABLES, dreamView, fileDreamLog, pgDreamLog, startDreaming, undoChange, undoPass } from './memory/dream.ts';
 import { EMBEDDING_TABLES, meaningOf, openAiEmbedder, startEmbedding } from './memory/embeddings.ts';
 import { openPgEventLog, openPgLog, type Flushing } from './pgLog.ts';
 import { openPostgres } from './postgres.ts';
@@ -52,6 +52,7 @@ import { createRegistry } from './tools/registry.ts';
 import { createWatchMonitor } from './watch/monitor.ts';
 import { createRepair } from './watch/repair.ts';
 import { createToolSmith } from './watch/toolSmith.ts';
+import { fixerView, removeNote, removeRecipe, type FixerViewDeps } from './watch/view.ts';
 import { catscanTraces } from './watch/traces.ts';
 
 export type Service = {
@@ -277,6 +278,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   if (dreamSpec && !dreamModel) log(`BROWSY_DREAM_MODEL "${dreamSpec}" names no endpoint; the dream job uses the judge model.`);
   const inFlight = (): number => [...store.state().tasks.values()].filter((task) => !TERMINAL.includes(task.status)).length;
   const idleMin = Number(env.BROWSY_DREAM_IDLE_MIN?.trim() || 20);
+  const idleMinutes = Number.isFinite(idleMin) && idleMin > 0 ? idleMin : 20;
   const dream = dreamLog
     ? startDreaming({
         people: () => roster.list().map((user) => user.chatId),
@@ -285,7 +287,7 @@ export async function startService(env: Record<string, string | undefined>, log:
         log: dreamLog,
         telemetry: monitor.telemetry,
         inFlight,
-        idleMs: (Number.isFinite(idleMin) && idleMin > 0 ? idleMin : 20) * 60_000,
+        idleMs: idleMinutes * 60_000,
         say: log,
       })
     : undefined;
@@ -298,13 +300,13 @@ export async function startService(env: Record<string, string | undefined>, log:
   const live = env.BROWSY_LIVE === '1';
   const unmark = live ? store.subscribe(() => markInFlight(inFlight(), env)) : () => undefined;
   if (live) markInFlight(inFlight(), env);
-  const panel = await startPanel({ store, control: runner, router, port: config.panelPort, trustedHosts: config.panelHosts, monitor: monitor.api, settings, ...(dreamLog ? { undoDream: async (change: string) => undoChange(await dreamLog.change(change), userOf, dreamLog) } : {}) });
 
   // BROWSY_WATCH=on: the watch monitor reads each span as it lands and judges a task once its answer
   // has gone out; then the fixer takes each open flag of that task. Both work from their own queues,
   // so nothing here waits on them, and what fails in them stays in them.
   const stopWatching: (() => void)[] = [];
   const watching = env.BROWSY_WATCH === 'on' && monitor.store !== null;
+  let watched: Pick<FixerViewDeps, 'flags' | 'fixes' | 'getTrace'> = {};
   if (watching && monitor.store) {
     const traces = catscanTraces(monitor.store);
     const watch = createWatchMonitor({
@@ -327,6 +329,7 @@ export async function startService(env: Record<string, string | undefined>, log:
       file: db ? await onDb(openPgLog(db, 'fixes', { onError })) : join(config.dataDir, 'watch', 'fixes.jsonl'),
       log,
     });
+    watched = { flags: () => watch.flags(), fixes: () => repair.fixes(), getTrace: (trace) => traces.getTrace(trace as TaskId) };
     const judged = new Set<TaskId>();
     stopWatching.push(
       monitor.onSpan((span) => watch.watch(span)),
@@ -344,6 +347,33 @@ export async function startService(env: Record<string, string | undefined>, log:
       }),
     );
   }
+
+  // CATScan's Fixer and Dream screens. Taking a note or recipe out is kept in the library and said in the log.
+  const said = async (done: Promise<{ ok: boolean; message: string }>) => {
+    const result = await done;
+    if (result.ok) log(`Fixer screen: ${result.message}`);
+    return result;
+  };
+  const dreamOff = async () => ({ ok: false, message: 'The dream job is off (BROWSY_DREAM=on turns it on).' });
+  const panel = await startPanel({
+    store,
+    control: runner,
+    router,
+    port: config.panelPort,
+    trustedHosts: config.panelHosts,
+    monitor: monitor.api,
+    settings,
+    watch: {
+      view: () => fixerView({ on: watching, library, ...watched }),
+      removeNote: (key) => said(removeNote(library, key)),
+      removeRecipe: (name) => said(removeRecipe(library, name)),
+    },
+    dream: {
+      view: () => dreamView({ on: dream !== undefined, idleMinutes, model: dreamModel ? `${dreamModel.endpoint}:${dreamModel.model}` : `the judge model (${store.state().models.judge.endpoint}:${store.state().models.judge.model})`, ...(dream ? { status: dream.status } : {}), ...(dreamLog ? { log: dreamLog } : {}) }),
+      undo: dreamLog ? async (change) => undoChange(await dreamLog.change(change), userOf, dreamLog) : dreamOff,
+      undoPass: dreamLog ? async (trace) => ({ ok: true, message: await undoPass(trace, userOf, dreamLog) }) : dreamOff,
+    },
+  });
 
   /** A new person is asked what to call them before their first request runs. */
   const handle = async (message: Inbound): Promise<void> => {
@@ -373,7 +403,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   log(`Browser: ${browser.name}. Lead model: ${chosen.lead.endpoint}:${chosen.lead.model}. Judge model: ${chosen.judge.endpoint}:${chosen.judge.model}.${config.workerModel ? ` Worker model: ${config.workerModel.endpoint}:${config.workerModel.model}.` : ''}`);
   log(paired ? 'Telegram: listening.' : 'Telegram: pairing mode. Message the bot to get your chat id.');
   log(watching ? 'Watch and fix: on.' : 'Watch and fix: off (set BROWSY_WATCH=on).');
-  log(dream ? `Dream: on, after ${idleMin} idle minutes, on ${dreamModel ? `${dreamModel.endpoint}:${dreamModel.model}` : 'the judge model'}.` : 'Dream: off (set BROWSY_DREAM=on).');
+  log(dream ? `Dream: on, after ${idleMinutes} idle minutes, on ${dreamModel ? `${dreamModel.endpoint}:${dreamModel.model}` : 'the judge model'}.` : 'Dream: off (set BROWSY_DREAM=on).');
   log(monitor.mode === 'on' ? `Monitoring: on. Read it at ${panel.url}/monitor or with: node scripts/monitor-report.ts last` : 'Monitoring: off (MONITOR=off).');
   log(db ? `Stores (user memory, events and tasks, recipes, watch files): Postgres (DATABASE_URL)${embedding ? '; recall by meaning on (text-embedding-3-large)' : '; recall by words'}.` : 'Stores: files under the data folder.');
   log(historyKey ? 'Conversation history: encrypted (BROWSY_HISTORY_KEY).' : 'Conversation history: stored as plain text. Set BROWSY_HISTORY_KEY to encrypt it (node scripts/history-key.ts makes one).');

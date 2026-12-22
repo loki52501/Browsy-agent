@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Item, ModelReply, ModelRequest, SessionId } from '../src/contracts.ts';
-import { DREAM_TABLES, dreamPass, fileDreamLog, pgDreamLog, startDreaming, undoChange, undoPass, type DreamLog } from '../src/memory/dream.ts';
+import { DREAM_TABLES, dreamPass, dreamView, fileDreamLog, pgDreamLog, startDreaming, undoChange, undoPass, type DreamLog } from '../src/memory/dream.ts';
 import { openPgUserMemory, openUserMemory, USER_TABLES, type UserStore } from '../src/memory/userMemory.ts';
 import { createMonitor } from '../src/monitor/index.ts';
 import { createMemoryTelemetry } from '../src/monitor/store/memory.ts';
@@ -154,6 +154,30 @@ for (const side of SIDES) {
     assert.equal((await user.unread()).lines.length, 1, 'the cursor did not move');
   });
 
+  sideTest("the Dream screen lists each pass with its changes, and the job's state", async (t, { userOf, log }) => {
+    const { monitor, done } = await monitorOn();
+    t.after(done);
+    await userOf(1).remember(S1, said('Always book the aisle seat for me'));
+    const model = scripted(() => keep({ preferences: [{ key: 'seat', value: 'aisle', why: 'said so', from: [1] }] }));
+    let clock = 1_000;
+    const dreaming = startDreaming({ people: () => [1], userOf, complete: model.complete, log, telemetry: monitor.telemetry, inFlight: () => 0, idleMs: 60_000, everyMs: 3_600_000, now: () => clock, say: () => undefined });
+    t.after(() => dreaming.stop());
+    assert.deepEqual(dreaming.status(), { running: false, lastRunAt: null, lastActive: 1_000, nextAt: 61_000, waitingFor: null, passes: [] });
+
+    clock = 70_000;
+    await dreaming.sweep();
+    const status = dreaming.status();
+    assert.equal(status.lastRunAt, 70_000);
+    assert.equal(status.waitingFor, 'activity', 'after a full sweep it waits for the next message');
+    assert.equal(status.nextAt, null);
+
+    const view = await dreamView({ on: true, idleMinutes: 1, model: 'a:m', status: dreaming.status, log });
+    const pass = view.passes.find((p) => p.trace === status.passes[0]!.trace);
+    assert.ok(pass, 'the pass is listed by its trace');
+    assert.equal(pass.outcome, 'done');
+    assert.deepEqual(pass.changes.map((c) => [c.target, c.before, c.after, c.why, c.from]), [[{ preference: 'seat' }, null, 'aisle', 'said so', [{ session: S1, item: 0 }]]]);
+  });
+
   sideTest("one person's pass never reads another's history", async (t, { userOf, log }) => {
     const { monitor, done } = await monitorOn();
     t.after(done);
@@ -199,7 +223,7 @@ const ROUTER = { endpoints: () => [{ name: 'a', kind: 'anthropic' as const, cont
 
 test("the Trace screen's undo is a POST from the panel's own page", async (t) => {
   const undone: string[] = [];
-  const server = await startPanel({ store: openStore({ defaults: DEFAULTS }), control: { start() {}, deliver() {}, stop() {} }, router: ROUTER, port: 0, undoDream: async (change) => (undone.push(change), { ok: true, message: 'Undone.' }) });
+  const server = await startPanel({ store: openStore({ defaults: DEFAULTS }), control: { start() {}, deliver() {}, stop() {} }, router: ROUTER, port: 0, dream: { view: () => dreamView({ on: true, idleMinutes: 20, model: 'm' }), undo: async (change) => (undone.push(change), { ok: true, message: 'Undone.' }), undoPass: async () => ({ ok: true, message: 'Undone.' }) } });
   t.after(() => server.close());
   const post = (headers: Record<string, string>) => fetch(`${server.url}/api/dream/undo`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ change: 'c1' }) });
   assert.equal((await post({})).status, 403);

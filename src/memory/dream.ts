@@ -40,6 +40,8 @@ export type DreamLog = {
   add(changes: DreamChange[]): Promise<void>;
   change(id: string): Promise<DreamChange | undefined>;
   pass(trace: string): Promise<DreamChange[]>;
+  /** The newest changes, newest first: CATScan's Dream screen. */
+  recent(limit: number): Promise<DreamChange[]>;
   undone(change: DreamChange, at: number): Promise<void>;
 };
 
@@ -70,6 +72,10 @@ export function pgDreamLog(db: Postgres): DreamLog {
     },
     async pass(trace) {
       const { rows } = await db.query<Row>('select doc, undone_at from browsy_dream_changes where trace = $1 order by at, id', [trace]);
+      return rows.map(of);
+    },
+    async recent(limit) {
+      const { rows } = await db.query<Row>('select doc, undone_at from browsy_dream_changes order by at desc, id limit $1', [limit]);
       return rows.map(of);
     },
     async undone(change, at) {
@@ -114,6 +120,7 @@ export function fileDreamLog(dataDir: string): DreamLog {
     },
     change: async (id) => all().find((c) => c.id === id),
     pass: async (trace) => all().filter((c) => c.trace === trace).sort((a, b) => a.at - b.at),
+    recent: async (limit) => all().sort((a, b) => b.at - a.at).slice(0, limit),
     async undone(change, at) {
       write(change.chatId, [{ undo: change.id, at }]);
     },
@@ -171,7 +178,7 @@ const SYSTEM = [
 ].join(' ');
 
 /** What a pass came to. */
-export type PassResult = { kind: 'done'; changes: DreamChange[] } | { kind: 'stopped' } | { kind: 'nothing' };
+export type PassResult = { kind: 'done'; trace: string; changes: DreamChange[] } | { kind: 'stopped'; trace: string } | { kind: 'nothing' };
 
 type Pending = { edit: MemoryEdit; why: string; from: { session: SessionId; item: number }[] };
 
@@ -279,7 +286,7 @@ export async function dreamPass(opts: {
     }
     if (signal.aborted) {
       telemetry.annotate({ outcome: 'stopped' });
-      return { kind: 'stopped' };
+      return { kind: 'stopped', trace };
     }
     const before = await user.dream(pending.map((p) => p.edit), unread.end);
     const at = now();
@@ -291,7 +298,7 @@ export async function dreamPass(opts: {
       await telemetry.span({ kind: 'tool', name: `dream ${nameOf(c.target)}`, attrs: { dream: { change: c.id, target: c.target, before: c.before, after: c.after, why: c.why, from: c.from } } }, async () => undefined);
     }
     telemetry.annotate({ outcome: 'done', changes: changes.length });
-    return { kind: 'done', changes };
+    return { kind: 'done', trace, changes };
   });
 }
 
@@ -320,6 +327,15 @@ export async function undoPass(trace: string, userOf: (chatId: number) => UserSt
   return said.length === 0 ? 'Every change of that pass was undone already.' : said.join('\n');
 }
 
+/** One pass since this process started, as the Dream screen lists it. */
+export type PassRun = { trace: string; chatId: number; at: number; outcome: 'done' | 'stopped' | 'failed'; changes: number; error?: string };
+
+/** Where the dream job stands now. `nextAt` is null while it runs, while tasks are open, or while it waits for a message after a full sweep. */
+export type DreamStatus = { running: boolean; lastRunAt: number | null; lastActive: number; nextAt: number | null; waitingFor: 'tasks' | 'activity' | null; passes: PassRun[] };
+
+/** Passes kept in memory for the status. */
+const PASSES_KEPT = 50;
+
 /**
  * Starts the idle watch: once nothing has been in flight for `idleMs`, it passes over each person, oldest unread
  * history first. `wake()` (a message, a task) stops a pass at once and starts the idle clock again.
@@ -336,28 +352,40 @@ export function startDreaming(opts: {
   everyMs?: number;
   now?: () => number;
   say?: (line: string) => void;
-}): { wake(): void; sweep(): Promise<void>; stop(): void } {
+}): { wake(): void; sweep(): Promise<void>; stop(): void; status(): DreamStatus } {
   const now = opts.now ?? Date.now;
   const say = opts.say ?? ((line) => console.error(line));
   let lastActive = now();
   let sweptSince = false;
   let abort: AbortController | undefined;
   let stopped = false;
+  let lastRunAt: number | null = null;
+  const passes: PassRun[] = [];
+  const ran = (run: PassRun): void => {
+    passes.unshift(run);
+    passes.length = Math.min(passes.length, PASSES_KEPT);
+  };
 
   async function sweep(): Promise<void> {
     if (abort || stopped) return;
     const controller = (abort = new AbortController());
+    lastRunAt = now();
+    let current: number | undefined;
     try {
       const read = await Promise.all(opts.people().map(async (chatId) => ({ chatId, unread: await opts.userOf(chatId).unread() })));
       const oldest = (lines: UnreadLine[]): number => lines[0]?.at ?? Infinity;
       read.sort((a, b) => oldest(a.unread.lines) - oldest(b.unread.lines));
       for (const { chatId, unread } of read) {
         if (controller.signal.aborted) return;
+        current = chatId;
         const result = await dreamPass({ chatId, user: opts.userOf(chatId), complete: opts.complete, log: opts.log, telemetry: opts.telemetry, signal: controller.signal, unread, now });
+        current = undefined;
+        if (result.kind !== 'nothing') ran({ trace: result.trace, chatId, at: now(), outcome: result.kind, changes: result.kind === 'done' ? result.changes.length : 0 });
         if (result.kind === 'done') say(`Dream: ${result.changes.length} change(s) to chat ${chatId}'s memory.`);
       }
       if (!controller.signal.aborted) sweptSince = true;
     } catch (error) {
+      if (current !== undefined) ran({ trace: '', chatId: current, at: now(), outcome: 'failed', changes: 0, error: error instanceof Error ? error.message.slice(0, 300) : String(error) });
       say(`Dream pass failed; it is tried again after the next idle spell: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`);
       sweptSince = true;
     } finally {
@@ -377,10 +405,40 @@ export function startDreaming(opts: {
       abort?.abort();
     },
     sweep,
+    status() {
+      const running = abort !== undefined;
+      const waitingFor = running ? null : sweptSince ? 'activity' : opts.inFlight() > 0 ? 'tasks' : null;
+      return { running, lastRunAt, lastActive, nextAt: running || waitingFor ? null : Math.max(now(), lastActive + opts.idleMs), waitingFor, passes: passes.map((p) => ({ ...p })) };
+    },
     stop() {
       stopped = true;
       clearInterval(timer);
       abort?.abort();
     },
   };
+}
+
+/** A pass as the Dream screen lists it: its changes from the log, and how it ended when this process ran it. */
+export type PassRow = { trace: string | null; chatId: number; at: number; outcome: PassRun['outcome']; error?: string; changes: DreamChange[] };
+
+export type DreamView = { on: boolean; idleMinutes: number; model: string; status: DreamStatus | null; passes: PassRow[] };
+
+/** Changes read for the screen: the newest, grouped by pass. */
+const VIEW_CHANGES = 500;
+
+export async function dreamView(opts: { on: boolean; idleMinutes: number; model: string; status?: () => DreamStatus; log?: DreamLog }): Promise<DreamView> {
+  const status = opts.status?.() ?? null;
+  const rows = new Map<string, PassRow>();
+  for (const c of (await opts.log?.recent(VIEW_CHANGES)) ?? []) {
+    const row = rows.get(c.trace) ?? { trace: c.trace, chatId: c.chatId, at: c.at, outcome: 'done' as const, changes: [] };
+    row.changes.push(c);
+    rows.set(c.trace, row);
+  }
+  for (const [i, run] of (status?.passes ?? []).entries()) {
+    const key = run.trace || `failed-${i}`;
+    const row = rows.get(key);
+    if (row) row.outcome = run.outcome;
+    else rows.set(key, { trace: run.trace || null, chatId: run.chatId, at: run.at, outcome: run.outcome, ...(run.error ? { error: run.error } : {}), changes: [] });
+  }
+  return { on: opts.on, idleMinutes: opts.idleMinutes, model: opts.model, status, passes: [...rows.values()].sort((a, b) => b.at - a.at) };
 }
