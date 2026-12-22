@@ -174,6 +174,8 @@ The design rule follows. A sandboxed tool may hold the Notte key as a placeholde
 - Storage price of a paused checkpoint is not published and was not measured.
 - Resume (0.65 s) is much faster than restarting a stopped machine (about 5 s).
 
+**Does a paused machine hold the one running slot? (measured 2026-12-22, `explore/smol/10-paused-slot.ts`)** No. With A paused, B (1 vCPU, 256 MB) was created and started: 201 `started`. Then `POST /resume` on A returned 422 `unprocessable` while B ran, so resuming needs the slot. An exec on paused A returned 409 `conflict` and did not wake it. `create` accepts `idleAction:"pause"` with `autoStopSeconds:120` and echoes both. `/v1/capacity` counted 2 machines and 0 started. A checkpoint still being captured refuses deletion with 409 `checkpoint capture is still in progress`; it deleted (204) a few seconds later. Without `resources`, create asks for 4 vCPU and 8 GB and is refused with 422 on this account.
+
 ## 6. Secrets
 
 **Plain env (measured):** `env:{PLAIN_ENV:…}` at create reads back as `{"PLAIN_ENV":"[REDACTED]"}`. Inside the guest it is plaintext. `PUT …/env` took 131 ms (200, redacted reply), and the next exec saw the new value at once.

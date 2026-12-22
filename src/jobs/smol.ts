@@ -12,9 +12,12 @@ export type MachineSpec = {
   credentials?: string[];
   env?: Record<string, string>;
   labels?: Record<string, string>;
+  /** What smol does to an idle machine after `autoStopSeconds`: pause keeps memory and processes, resumes in about 0.65 s. */
+  idleAction?: 'stop' | 'pause';
+  autoStopSeconds?: number;
 };
 
-export type Machine = { id: string; state: string; source: SmolSource; resources?: { cpus: number; memoryMb: number } };
+export type Machine = { id: string; state: string; source: SmolSource; resources?: { cpus: number; memoryMb: number }; labels?: Record<string, string> };
 export type ExecResult = { stdout: string; stderr: string; exitCode: number; durationMs: number };
 export type Metrics = { memoryMb?: number; rssMb?: number; memoryLimitMb?: number; cpuMillis?: number; diskUsedMb?: number };
 export type Credential = { name: string; envVar?: string; hosts: string[]; createdAt: string; updatedAt: string };
@@ -37,6 +40,16 @@ export interface Smol {
   stop(id: string): Promise<void>;
   /** Deletes the machine, stopping it first if smol asks; resolves with what it cost when smol says. */
   remove(id: string): Promise<{ costMicros?: number; uptimeSeconds?: number }>;
+  /**
+   * Freezes a machine with its memory and processes. A paused machine does not hold the account's one
+   * running slot (docs/explore/smol.md, section 5); resuming one needs that slot, and smol refuses with 422 while another runs.
+   */
+  pause(id: string): Promise<void>;
+  resume(id: string): Promise<void>;
+  /** The machine's checkpoints. A pause leaves one that outlives the resume, so it is deleted after. */
+  checkpoints(id: string): Promise<string[]>;
+  /** Resolves false while the checkpoint is still being captured (smol answers 409); true once gone. */
+  deleteCheckpoint(checkpointId: string): Promise<boolean>;
   /** Packs a stopped machine's disk into the account's registry; resolves with smol's reply. */
   export(id: string): Promise<unknown>;
   list(label?: string): Promise<Machine[]>;
@@ -94,6 +107,23 @@ export function smolClient(opts: { apiKey: string; baseUrl?: string; fetch?: typ
       if (r.status >= 300) throw new SmolError(r.status, `smol DELETE machine ${id}: ${r.status} ${r.text.slice(0, 300)}`);
       const body = (r.text ? JSON.parse(r.text) : {}) as { cost?: { totalMicros?: number }; usage?: { totalUptimeSeconds?: number } };
       return { costMicros: body.cost?.totalMicros, uptimeSeconds: body.usage?.totalUptimeSeconds };
+    },
+    async pause(id) {
+      await json('POST', `/v1/machines/${id}/pause`);
+    },
+    async resume(id) {
+      await json('POST', `/v1/machines/${id}/resume`);
+    },
+    async checkpoints(id) {
+      const body = await json<{ checkpoints?: { id?: string }[] } | { id?: string }[] | null>('GET', `/v1/machines/${id}/checkpoints`);
+      const list = Array.isArray(body) ? body : (body?.checkpoints ?? []);
+      return list.flatMap((c) => (typeof c?.id === 'string' ? [c.id] : []));
+    },
+    async deleteCheckpoint(checkpointId) {
+      const r = await call('DELETE', `/v1/checkpoints/${encodeURIComponent(checkpointId)}`);
+      if (r.status === 409) return false;
+      if (r.status === 404 || r.status < 300) return true;
+      throw new SmolError(r.status, `smol DELETE checkpoint ${checkpointId}: ${r.status} ${r.text.slice(0, 300)}`);
     },
     export: (id) => json<unknown>('POST', `/v1/machines/${id}/export`),
     list: (label) => json<Machine[]>('GET', `/v1/machines${label ? `?label=${encodeURIComponent(label)}` : ''}`),

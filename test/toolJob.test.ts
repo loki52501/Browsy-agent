@@ -78,6 +78,10 @@ function fakeSmol(site: string, opts: { writes?: Writes; credential?: Credential
       removed.push(id);
       return { costMicros: 3000, uptimeSeconds: 60 };
     },
+    pause: async () => undefined,
+    resume: async () => undefined,
+    checkpoints: async () => [],
+    deleteCheckpoint: async () => true,
     export: async () => ({}),
     list: async () => opts.running ?? [],
     credentials: async () => [credential],
