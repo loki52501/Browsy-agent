@@ -1,5 +1,8 @@
 // A local flight-search page shaped like the Cleartrip case: the From box shows a list of places as
-// you type, and Search does nothing useful until a place is picked from that list.
+// you type, and Search does nothing useful until a place is picked from that list. As on Cleartrip, a
+// fare button just under the box and a hotel link further down already hold a city's name before any
+// typing. `?plain=1` lists the places as plain text with no role, as Cleartrip does; `?popup=1` covers
+// the page with a pop-up a moment after it loads, closed by its "close (icon)" button.
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -10,10 +13,11 @@ const PLACES = [
   'Bengaluru, IN - Kempegowda Airport (BLR)',
 ];
 
-const home = (other: string): string => `<!doctype html><html><head><title>Fly</title></head><body>
+const home = (other: string, plain: boolean, popup: boolean): string => `<!doctype html><html><head><title>Fly</title></head><body>
 <h1>Find flights</h1>
 <label for="from">From</label> <input id="from" type="text" autocomplete="off">
-<ul id="list" role="listbox"></ul>
+<div><button id="fare">Fares from New Delhi ₹3,999</button></div>
+<div id="list"${plain ? '' : ' role="listbox"'}></div>
 <label for="cls">Class</label> <select id="cls"><option>Economy</option><option>Business</option></select>
 <button id="search">Search</button>
 <button>Book</button> <button>Book</button>
@@ -21,7 +25,11 @@ const home = (other: string): string => `<!doctype html><html><head><title>Fly</
 <a href="${other}">Partner site</a>
 <label for="pw">Secret word</label> <input id="pw" type="password">
 <p id="note"></p>
+<div style="height:1500px"></div><a href="/hotels">Hotels in New Delhi</a>
+<div id="popup" hidden style="position:fixed;inset:0;background:#fffe;z-index:10"><p>Log in for the best fares</p><button aria-label="close (icon)" onclick="this.parentElement.remove()">×</button></div>
 <script>
+const plain = ${plain}, popup = ${popup};
+if (popup) setTimeout(() => { const p = document.getElementById('popup'); if (p) p.hidden = false; }, 400);
 const places = ${JSON.stringify(PLACES)};
 const box = document.getElementById('from'), list = document.getElementById('list');
 let code = '';
@@ -30,9 +38,8 @@ box.addEventListener('input', () => {
   list.innerHTML = '';
   if (box.value.length < 2) return;
   for (const place of places.filter((p) => p.toLowerCase().includes(box.value.toLowerCase()))) {
-    const li = document.createElement('li');
-    li.setAttribute('role', 'option');
-    li.tabIndex = 0;
+    const li = document.createElement(plain ? 'p' : 'div');
+    if (!plain) { li.setAttribute('role', 'option'); li.tabIndex = 0; }
     li.textContent = place;
     li.onclick = () => { box.value = place; code = (place.match(/\\((\\w+)\\)/) || [])[1] || place; list.innerHTML = ''; };
     list.appendChild(li);
@@ -49,7 +56,7 @@ export async function startRecipeSite(): Promise<{ url: string; otherUrl: string
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://fly.test');
     const send = (html: string): void => void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html);
-    if (url.pathname === '/') return send(home(`http://localhost:${port}/`));
+    if (url.pathname === '/') return send(home(`http://localhost:${port}/`, url.searchParams.has('plain'), url.searchParams.has('popup')));
     if (url.pathname === '/results') {
       const from = (url.searchParams.get('from') ?? '').replace(/[^\w ]/g, '');
       const cls = (url.searchParams.get('class') ?? '').replace(/[^\w ]/g, '');

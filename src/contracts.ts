@@ -537,9 +537,18 @@ export type StepTarget = { role: string; name: StepValue };
 /** One line of a recipe. Paying and passwords are not steps: the core tools' stops refuse them as they would for an agent. */
 export type Step =
   | { kind: 'go_to'; url: StepValue }
-  | { kind: 'click'; target: StepTarget }
+  /**
+   * `optional` is only for dismissing things, such as a pop-up's close button or a cookie banner's
+   * "Not now": when the target has not come within a few seconds, the step is skipped and the replay
+   * goes on. The safety check refuses it on any other kind of step, and on a target not named as a dismissal.
+   */
+  | { kind: 'click'; target: StepTarget; optional?: true }
   | { kind: 'type'; target: StepTarget; value: StepValue; submit?: boolean }
-  /** Picks an option: a select box's value, or a listed option by its name. */
+  /**
+   * Picks an option: a select box's value, or else the option the step before it made appear (typing
+   * into the box, or clicking it) whose name holds the value, nearest the box: below it first, above
+   * it if none is below. An element already on the page before that step is never taken.
+   */
   | { kind: 'choose'; target: StepTarget; value: StepValue }
   | { kind: 'scroll'; direction: 'up' | 'down' }
   /** Waits until the target is on the page, or the text is in it. */

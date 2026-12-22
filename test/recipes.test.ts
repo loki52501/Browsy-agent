@@ -80,12 +80,62 @@ test('a recipe sets the origin from the list and searches', { skip }, async () =
   });
 });
 
-test('choose takes the first listed option holding the value, and success follows the inputs', { skip }, async () => {
+test('choose takes the option the typing made appear, and success follows the inputs', { skip }, async () => {
   await withBrowser(async (_browser, ctx) => {
     const r = recipe({ test: { startUrl: `${site.url}/`, inputs: { city: 'New Delhi', class: 'Economy' }, success: 'Economy fares' } });
     const result = await replayer.replay(r, { city: 'Bengaluru', class: 'Business' }, ctx);
     assert.equal(result.kind, 'ok', result.kind === 'error' ? result.message : '');
     assert.match(result.kind === 'ok' ? result.output : '', /Flights from BLR/);
+  });
+});
+
+/** The Cleartrip shape: places as plain text under the box, a fare button holding the city already there. */
+const plainSteps = (url: string): Step[] => [
+  { kind: 'go_to', url: t(url) },
+  { kind: 'click', target: { role: 'button', name: t('close (icon)') }, optional: true },
+  { kind: 'wait_for', target: box('From') },
+  { kind: 'type', target: box('From'), value: input('city') },
+  { kind: 'choose', target: box('From'), value: input('city') },
+  { kind: 'click', target: button('Search') },
+  { kind: 'wait_for', text: t('Flights from') },
+];
+
+test('on the Cleartrip shape, choose skips the fare button already holding the city and takes the new option nearest the box', { skip }, async () => {
+  await withBrowser(async (browser, ctx) => {
+    const result = await replayer.replay(recipe({ steps: plainSteps(`${site.url}/?plain=1`) }), { city: 'New Delhi', class: 'Economy' }, ctx);
+    assert.equal(result.kind, 'ok', result.kind === 'error' ? result.message : '');
+    assert.match((await browser.observe()).text, /Flights from DEL/, 'the airport, the first new option under the box, not the fare button just under it');
+  });
+});
+
+test('choose stops and names the step when only an element already on the page holds the value', { skip }, async () => {
+  await withBrowser(async (browser, ctx) => {
+    const result = await replayer.replay(recipe({ steps: plainSteps(`${site.url}/?plain=1`) }), { city: 'Fares from New Delhi', class: 'Economy' }, ctx);
+    assert.match(result.kind === 'error' ? result.message : '', /Step 5 of 7 \(choose \{city\} in textbox "From"\) does not fit: no option holding "Fares from New Delhi" appeared after the step before it; an element already on the page is not taken/);
+    assert.doesNotMatch((await browser.observe()).text, /Flights from/);
+  });
+});
+
+test('an optional dismissal click closes the pop-up when it comes and is skipped when it does not', { skip }, async () => {
+  await withBrowser(async (browser, ctx) => {
+    const shown = await replayer.replay(recipe({ steps: plainSteps(`${site.url}/?plain=1&popup=1`) }), { city: 'New Delhi', class: 'Economy' }, ctx);
+    assert.equal(shown.kind, 'ok', shown.kind === 'error' ? shown.message : '');
+    assert.doesNotMatch(shown.kind === 'ok' ? shown.output : '', /close \(icon\)/, 'the pop-up is gone');
+    assert.match((await browser.observe()).text, /Flights from DEL/);
+  });
+  await withBrowser(async (browser, ctx) => {
+    const none = await replayer.replay(recipe({ steps: plainSteps(`${site.url}/?plain=1`) }), { city: 'New Delhi', class: 'Economy' }, ctx);
+    assert.equal(none.kind, 'ok', none.kind === 'error' ? none.message : '');
+    assert.match((await browser.observe()).text, /Flights from DEL/);
+  });
+});
+
+test("the success text is also found in what a field holds", { skip }, async () => {
+  await withBrowser(async (_browser, ctx) => {
+    const steps = plainSteps(`${site.url}/?plain=1`).slice(0, 5);
+    const r = recipe({ steps, test: { startUrl: `${site.url}/`, inputs: { city: 'New Delhi', class: 'Economy' }, success: 'New Delhi, IN - Indira' } });
+    const result = await replayer.replay(r, { city: 'New Delhi', class: 'Economy' }, ctx);
+    assert.equal(result.kind, 'ok', result.kind === 'error' ? result.message : '');
   });
 });
 
@@ -171,6 +221,11 @@ test('the safety check reads the steps', () => {
   assert.match(refused({ inputs: [{ name: 'card_number', description: 'x', required: true }] }), /paying/);
   assert.match(refused({ steps: [{ kind: 'run_script', script: 'ls' }] }), /needs_computer/);
   assert.match(refused({ steps: [{ kind: 'save_file', path: 'a.html' }] }), /needs_computer/);
+  // optional is only for a click that dismisses something.
+  assert.deepEqual(safetyCheck({ ...ok, steps: [{ kind: 'click', target: button('close (icon)'), optional: true }] }), { ok: true });
+  assert.deepEqual(safetyCheck({ ...ok, steps: [{ kind: 'click', target: button('Not now'), optional: true }] }), { ok: true });
+  assert.match(refused({ steps: [{ kind: 'click', target: button('Search'), optional: true }] }), /optional.*step 1, click "Search"/);
+  assert.match(refused({ steps: [{ kind: 'type', target: box('From'), value: t('x'), optional: true } as unknown as Step] }), /optional.*step 1, type/);
 });
 
 test('parseRecipeDraft takes the shape and refuses anything else', () => {
@@ -189,4 +244,7 @@ test('parseRecipeDraft takes the shape and refuses anything else', () => {
   assert.match(bad({ steps: [{ kind: 'click', target: { role: 'button', name: { text: 'a' } }, code: 'x' }] }), /unknown field: code/);
   assert.match(bad({ test: { ...draft.test, inputs: {} } }), /missing the required input "city"/);
   assert.match(bad({ steps: [] }), /at least one step/);
+  assert.equal(bad({ steps: [{ kind: 'click', target: { role: 'button', name: { text: 'close' } }, optional: true }] }), 'ok');
+  assert.match(bad({ steps: [{ kind: 'click', target: { role: 'button', name: { text: 'close' } }, optional: 'yes' }] }), /optional must be true/);
+  assert.match(bad({ steps: [{ kind: 'type', target: { role: 'textbox', name: { text: 'From' } }, value: { text: 'x' }, optional: true }] }), /unknown field: optional/);
 });

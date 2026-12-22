@@ -2,11 +2,12 @@
 // name, acts through the core browser tools (so their stops for paying and passwords apply), and
 // looks at the page. A step that does not fit ends the replay and names itself, so the agent can
 // carry on by hand from where it stopped. The browser is fenced to the recipe's site throughout.
-import type { Observation, PageElement, Recipe, Replayer, Step, StepTarget, StepValue, Tool, ToolContext, ToolResult } from '../contracts.ts';
+import type { Action, Observation, PageElement, Recipe, Replayer, Step, StepTarget, StepValue, Tool, ToolContext, ToolResult } from '../contracts.ts';
+import type { Found, PageResult, Touch } from '../browser/page.ts';
 import { siteOf } from '../monitor/model.ts';
 import { browserTools } from '../tools/browser.ts';
 import { renderPage } from '../tools/render.ts';
-import { fence, onSite, siteOfRecipe } from './check.ts';
+import { fence, onSite, PAYING, siteOfRecipe } from './check.ts';
 import { describeStep } from './parse.ts';
 
 export type ReplayerOptions = {
@@ -37,11 +38,22 @@ export function findStrict(elements: PageElement[], role: string, name: string):
 const OPTION_ROLES = ['option', 'menuitem', 'menuitemradio', 'treeitem', 'gridcell', 'listitem'];
 const FIELD_ROLES = ['textbox', 'searchbox', 'combobox', 'spinbutton'];
 
-/** The first listed option whose name contains `value`: an option role first, then any element that is not a field. */
-export function findOption(elements: PageElement[], value: string, field?: PageElement): PageElement | undefined {
-  const holds = (e: PageElement): boolean => e.ref !== field?.ref && lower(e.name).includes(lower(value));
-  return elements.find((e) => holds(e) && OPTION_ROLES.includes(e.role.toLowerCase())) ?? elements.find((e) => holds(e) && !FIELD_ROLES.includes(e.role.toLowerCase()) && e.type === undefined);
+/**
+ * The option a choose takes from what the page search found: an element that was not on the page
+ * before (`before` holds the refs found then) and is not a field, whose name holds `value`, nearest
+ * the box at `box`: below it first, above it if none is below. An option role wins over plain text.
+ */
+export function pickOption(found: Found[], value: string, box: { x: number; y: number }, before: ReadonlySet<string>, field: string): Found | undefined {
+  const fresh = found.filter((f) => f.ref !== field && !before.has(f.ref) && !FIELD_ROLES.includes(f.role.toLowerCase()) && lower(f.name).includes(lower(value)));
+  const below = fresh.filter((f) => f.y > box.y);
+  const pool = below.length > 0 ? below : fresh;
+  const distance = (f: Found): number => Math.hypot(f.x - box.x, f.y - box.y);
+  const rank = (f: Found): number => (OPTION_ROLES.includes(f.role.toLowerCase()) ? 0 : 1);
+  return [...pool].sort((a, b) => rank(a) - rank(b) || distance(a) - distance(b))[0];
 }
+
+/** How long an optional click looks for its target before the step is skipped. */
+const OPTIONAL_MS = 3000;
 
 /** A select box takes form_input; a typed box with a list under it takes a click on the option. */
 const isSelect = (element: PageElement): boolean => (element.role === 'combobox' || element.role === 'listbox') && element.type === undefined;
@@ -64,13 +76,21 @@ export function successFor(recipe: Pick<Recipe, 'test'>, inputs: Record<string, 
   return { text };
 }
 
+/** The success text is looked for in the address, the title, the page's text and what its fields hold: a form's result is often only in its boxes. */
 export const shows = (success: { text: string } | { pattern: RegExp }, page: Observation): boolean => {
-  const seen = `${page.url}\n${page.title}\n${page.text}`;
+  const values = page.elements.flatMap((e) => (e.value ? [e.value] : []));
+  const seen = [page.url, page.title, page.text, ...values].join('\n');
   return 'pattern' in success ? success.pattern.test(seen) : seen.includes(success.text);
 };
 
 /** A step changes the page when it acts on it; wait_for after one waits for that change. */
 const ACTS: Step['kind'][] = ['go_to', 'click', 'type', 'choose', 'scroll'];
+
+/** The choose that the step at `index` opens the list for: the next step past any waits, when it is a choose. */
+const chooseAfter = (steps: Step[], index: number): Extract<Step, { kind: 'choose' }> | undefined => {
+  const next = steps.slice(index + 1).find((s) => s.kind !== 'wait_for');
+  return next?.kind === 'choose' ? next : undefined;
+};
 
 export function createReplayer(opts: ReplayerOptions = {}): Replayer {
   const waitMs = opts.waitMs ?? 10_000;
@@ -94,6 +114,10 @@ export function createReplayer(opts: ReplayerOptions = {}): Replayer {
       const reads: string[] = [];
       let before: string | undefined;
       let done = 0;
+      // A skipped optional click changed nothing, so the wait after it does not wait for a change.
+      let skipped = false;
+      // For each choose, the refs the page search found holding its value before the step that opens its list.
+      const already = new Map<Step, Set<string>>();
 
       const use = async (name: string, args: Record<string, unknown>): Promise<void> => {
         if (ctx.signal.aborted) throw new Misfit('the task was stopped');
@@ -107,6 +131,18 @@ export function createReplayer(opts: ReplayerOptions = {}): Replayer {
         if (typeof found === 'string') throw new Misfit(found);
         return found;
       };
+      /** Elements anywhere on the page holding the words, with their places; beyond what the element list shows. */
+      const search = async (query: string): Promise<Found[]> => {
+        const result = (await browser.act({ tool: 'find', query } as unknown as Action)) as PageResult<{ found: Found[] }>;
+        if (!result.ok) throw new Misfit(result.message.split('\n')[0] ?? result.errorClass);
+        if (!result.data) throw new Misfit('this browser cannot search the page');
+        return result.data.found;
+      };
+      const placeOf = async (ref: string): Promise<{ x: number; y: number }> => {
+        const result = (await browser.act({ tool: 'probe', target: { ref }, scroll: 'none' } as unknown as Action)) as PageResult<Touch>;
+        if (!result.ok || !result.data?.at) throw new Misfit('the box has no place on the page');
+        return result.data.at;
+      };
       const waitUntil = async <T>(look: (page: Observation) => T | undefined, why: () => string): Promise<T> => {
         const until = Date.now() + waitMs;
         for (;;) {
@@ -118,29 +154,58 @@ export function createReplayer(opts: ReplayerOptions = {}): Replayer {
         }
       };
 
-      async function run(step: Step, previous: Step | undefined): Promise<void> {
+      async function run(step: Step, previous: Step | undefined, index: number): Promise<void> {
         if (ACTS.includes(step.kind)) before = (await browser.observe()).fp;
+        const opens = step.kind === 'type' || step.kind === 'click' ? chooseAfter(recipe.steps, index) : undefined;
+        if (opens) already.set(opens, new Set((await search(value(opens.value))).map((f) => f.ref)));
         switch (step.kind) {
           case 'go_to': {
             const url = value(step.url);
             if (!/^https?:\/\//i.test(url)) throw new Misfit(`"${url}" is not a web address`);
             return use('navigate', { url });
           }
-          case 'click':
-            return use('click', { ref: (await find(step.target)).ref });
+          case 'click': {
+            if (!step.optional) return use('click', { ref: (await find(step.target)).ref });
+            // Only for dismissing: a pop-up that has not come within a few seconds is not waited for.
+            const name = value(step.target.name);
+            const until = Date.now() + Math.min(OPTIONAL_MS, waitMs);
+            let there: PageElement | undefined;
+            for (;;) {
+              const found = findStrict((await browser.observe()).elements, step.target.role, name);
+              if (typeof found !== 'string') there = found;
+              if (there || Date.now() >= until || ctx.signal.aborted) break;
+              await new Promise((resolve) => setTimeout(resolve, pollMs));
+            }
+            if (!there) {
+              skipped = true;
+              return;
+            }
+            return use('click', { ref: there.ref });
+          }
           case 'type':
             return use('type', { ref: (await find(step.target)).ref, text: value(step.value), ...(step.submit ? { submit: true } : {}) });
           case 'choose': {
             const field = await find(step.target);
             const wanted = value(step.value);
             if (isSelect(field)) return use('form_input', { ref: field.ref, value: wanted });
-            const option = await waitUntil((page) => findOption(page.elements, wanted, field), () => `no option holding "${wanted}" appeared`);
-            return use('click', { ref: option.ref });
+            const was = already.get(step);
+            if (!was) throw new Misfit('no type or click before it opens the list it chooses from');
+            const box = await placeOf(field.ref);
+            const until = Date.now() + waitMs;
+            for (;;) {
+              const option = pickOption(await search(wanted), wanted, box, was, field.ref);
+              if (option) {
+                if (PAYING.test(option.name.toLowerCase())) throw new Misfit(`a recipe never pays; it may not click "${option.name}"`);
+                return use('click', { ref: option.ref });
+              }
+              if (Date.now() >= until || ctx.signal.aborted) throw new Misfit(`no option holding "${wanted}" appeared after the step before it; an element already on the page is not taken`);
+              await new Promise((resolve) => setTimeout(resolve, pollMs));
+            }
           }
           case 'scroll':
             return use('scroll', { direction: step.direction });
           case 'wait_for': {
-            const after = previous && ACTS.includes(previous.kind) ? before : undefined;
+            const after = previous && ACTS.includes(previous.kind) && !skipped ? before : undefined;
             const name = step.target ? value(step.target.name) : undefined;
             const text = step.text ? value(step.text) : undefined;
             let changed = after === undefined;
@@ -168,7 +233,8 @@ export function createReplayer(opts: ReplayerOptions = {}): Replayer {
       try {
         for (const [index, step] of recipe.steps.entries()) {
           try {
-            await run(step, recipe.steps[index - 1]);
+            skipped &&= step.kind === 'wait_for';
+            await run(step, recipe.steps[index - 1], index);
           } catch (err) {
             if (!(err instanceof Misfit)) throw err;
             throw new Misfit(`Step ${index + 1} of ${recipe.steps.length} (${describeStep(step)}) does not fit: ${err.message}.`);

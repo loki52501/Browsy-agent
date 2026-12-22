@@ -54,8 +54,9 @@ function step(value: unknown, where: string, inputs: Set<string>): Step {
       only(value, ['kind', 'url'], where);
       return { kind, url: stepValue(value.url, `${where}.url`, inputs) };
     case 'click':
-      only(value, ['kind', 'target'], where);
-      return { kind, target: target(value.target, `${where}.target`, inputs) };
+      only(value, ['kind', 'target', 'optional'], where);
+      if (value.optional !== undefined && value.optional !== true) throw new Bad(`${where}.optional must be true when given.`);
+      return { kind, target: target(value.target, `${where}.target`, inputs), ...(value.optional === true ? { optional: true } : {}) };
     case 'type':
       only(value, ['kind', 'target', 'value', 'submit'], where);
       if (value.submit !== undefined && typeof value.submit !== 'boolean') throw new Bad(`${where}.submit must be true or false.`);
@@ -171,7 +172,7 @@ export function describeStep(step: Step): string {
     case 'go_to':
       return `go to ${said(step.url)}`;
     case 'click':
-      return `click ${at(step.target)}`;
+      return `click ${at(step.target)}${step.optional ? ' if it is there' : ''}`;
     case 'type':
       return `type ${said(step.value)} into ${at(step.target)}${step.submit ? ' and submit' : ''}`;
     case 'choose':
