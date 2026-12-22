@@ -5,11 +5,11 @@
 # changed project files without updating this file.
 
 project: Browsy
-updated: 2026-12-22T12:00:00Z
+updated: 2026-12-22T11:00:00Z
 
 now:
   task: Part 1, recipes in place of coded learned tools
-  step: CATScan full-fledged built and checked in a real browser through Tailscale on a test service (port 9443 -> 4319, fake test chat, repeating Cleartrip request); live, machine lanes, model/tool calls, what went where, Notte replay in step, CDP screencast live view (owner chose b), Settings with Telegram-confirmed key changes. Live service on 8443 still at 167c967 (not deployed). Remove the 9443 serve port and stop the demo when the owner is done.
+  step: Live service deployed at 0b5e0e4 (CATScan full). Blocker - live OpenAI key in browsy.env and models.json carries a trailing note (my env-copy script took the whole .env line; Node reads only the key), so OpenAI gives 401; live Anthropic base saved as https://api.anthropic.com/v1 gives 404. Owner to fix both in Settings (re-enter the key, empty the base) - my direct edit of the live files was refused by the permission classifier. Code fix 4822d55 (Anthropic base with /v1 accepted) committed, not pushed or deployed. Test computer tg-5 on smol may remain (cleanup refused).
   started: 2026-12-22
 
 next:
@@ -19,6 +19,9 @@ next:
   - Owner to decide: open a PR from browsy-build into main
 
 done:
+  - when: 2026-12-22
+    what: Anthropic client accepts a base address ending in /v1; Settings shows each kind's default address (4822d55)
+    proof: test/models.test.ts (three spellings of the base go to https://api.anthropic.com/v1/messages); tsc and web typecheck clean
   - when: 2026-12-22
     what: CATScan full-fledged - start records make a running request visible (service and panel.ts); attrs.where lanes per machine; tool span callId and model toolCalls links; what-went-where links in the span panel; recipe step spans; Notte replay saved (BROWSY_REPLAY_DIR, retention MONITOR_REPLAY_DAYS) and played in step; CDP screencast live view; Settings (BROWSY_MODELS_FILE mode 600, key change applied after a Telegram yes); span records scrubbed; Notte viewer link no longer kept
     proof: real browser through Tailscale on the test service - request appeared running with no refresh, Trace grew 22 to 40 rows live, lanes service/gpt-5.5/gpt-5.4-mini/Notte/smol, replay click at 49.5 s jumped and highlighted, live view frames changing; light and dark; npm test 439/439
