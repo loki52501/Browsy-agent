@@ -9,7 +9,7 @@ import { browserSessions, Replay } from "../components/Replay.tsx";
 import { ErrorState, ExportMenu, Loaded, Loading, Metrics, Sheet, Status, Tabs, Tag } from "../components/ui.tsx";
 import { agentRows } from "../lib/agents.ts";
 import { LAYERS, ROLES } from "../lib/domain.ts";
-import { bytes, ms, num, pct, shortId, tokens, usd, when } from "../lib/format.ts";
+import { bytes, callCost, ms, num, pct, shortId, tokens, totalCost, usd, when } from "../lib/format.ts";
 import { useLiveReload } from "../lib/live.ts";
 import { useLoad } from "../lib/load.ts";
 import { href, Link, setParams, useLocation } from "../lib/router.tsx";
@@ -139,7 +139,7 @@ function TraceView({ d, selected }: { d: TraceDetailResponse; selected: string |
             took <b className="mono">{ms(t.wallMs)}</b>
           </span>
           <span>
-            cost <b className="mono">{usd(t.costUsd)}</b>
+            cost <b className="mono">{totalCost(t.costUsd, t.llmCalls, t.unpricedCalls)}</b>
           </span>
           <Link to={href("/monitor/traces", { codeVersion: t.codeVersion })} title="Requests on this code version">
             <Tag mono>{t.codeVersion}</Tag>
@@ -165,7 +165,7 @@ function TraceView({ d, selected }: { d: TraceDetailResponse; selected: string |
           { label: "Model calls", value: num(t.llmCalls), sub: `${tokens(t.tokens.input + t.tokens.cacheRead + t.tokens.cacheWrite)} in, ${tokens(t.tokens.output)} out` },
           { label: "Cache read", value: pct(t.tokens.cacheRead / (t.tokens.input + t.tokens.cacheRead + t.tokens.cacheWrite || 1)), sub: "of input tokens" },
           { label: "Tool calls", value: num(t.toolCalls), sub: `${t.toolErrors} failed, ${t.anomalies} anomalies` },
-          { label: "Cost", value: usd(t.costUsd), sub: `${usd(t.afterAnswerCostUsd)} after the answer` },
+          { label: "Cost", value: totalCost(t.costUsd, t.llmCalls, t.unpricedCalls), sub: t.unpricedCalls ? `${t.unpricedCalls} of ${t.llmCalls} model calls not priced` : `${usd(t.afterAnswerCostUsd)} after the answer` },
         ]}
       />
       <Sheet title="Machines" aside="where each step ran, in time order: click a bar for its span" flush>
@@ -332,7 +332,7 @@ function AgentTable({ spans, selected }: { spans: SpanRecord[]; selected: string
                   <td className="num">{tokens(a.tokens.cacheRead)}</td>
                   <td className="num">{tokens(a.tokens.output)}</td>
                   <td className="num" title={a.unpriced ? `${a.unpriced} model calls have no price` : undefined}>
-                    {a.llmCalls === 0 ? <span className="muted">–</span> : `${usd(a.costUsd)}${a.unpriced ? " +" : ""}`}
+                    {a.llmCalls === 0 ? <span className="muted">–</span> : totalCost(a.costUsd, a.llmCalls, a.unpriced)}
                   </td>
                 </tr>
               );
@@ -532,7 +532,7 @@ function Summary({ span, t0, where }: { span: SpanRecord; t0: number; where: Lan
     ...(span.tokens
       ? ([["Tokens", <span className="mono">{`${tokens(span.tokens.input)} fresh, ${tokens(span.tokens.cacheRead)} cache read, ${tokens(span.tokens.cacheWrite)} cache write, ${tokens(span.tokens.output)} out`}</span>]] as Array<[string, ReactNode]>)
       : []),
-    ...(span.costUsd !== null ? ([["Cost", <span className="mono">{usd(span.costUsd)}{span.phase === "after_answer" ? " (after the answer)" : ""}</span>]] as Array<[string, ReactNode]>) : []),
+    ...(span.kind === "llm" || span.costUsd !== null ? ([["Cost", <span className="mono">{callCost(span.costUsd)}{span.phase === "after_answer" ? " (after the answer)" : ""}</span>]] as Array<[string, ReactNode]>) : []),
     ...(span.site ? ([["Site", <Link to={href("/monitor/traces", { site: span.site })} className="mono">{span.site}</Link>]] as Array<[string, ReactNode]>) : []),
   ];
   const attrs = Object.fromEntries(Object.entries(span.attrs).filter(([, v]) => v !== undefined));

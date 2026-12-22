@@ -121,6 +121,7 @@ export function summarize(input: SummaryInput): TraceSummary {
     tokens,
     costUsd,
     afterAnswerCostUsd,
+    unpricedCalls: llm.filter((s) => s.costUsd === null).length,
     turns: spans.filter((s) => s.kind === 'turn').length,
     agents: spans.filter((s) => s.kind === 'task').length,
     scripts: tools.filter((s) => s.name === 'run_js').length,

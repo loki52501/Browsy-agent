@@ -27,6 +27,8 @@ function fail(at: string, wanted: string, value: unknown): never {
   throw new Error(`The monitoring API answered in a shape these screens do not know: ${at} should be ${wanted}, and is ${got}. Rebuild web/ on the service's code version.`);
 }
 
+/** A count an older service does not send: zero. */
+const noneIfMissing: Parser<number> = (v, at) => (v === undefined ? 0 : number(v, at));
 const text: Parser<string> = (v, at) => (typeof v === "string" ? v : fail(at, "text", v));
 const number: Parser<number> = (v, at) => (typeof v === "number" && Number.isFinite(v) ? v : fail(at, "a number", v));
 const flag: Parser<boolean> = (v, at) => (typeof v === "boolean" ? v : fail(at, "true or false", v));
@@ -111,6 +113,7 @@ const summary = shape<TraceSummary>({
   tokens,
   costUsd: number,
   afterAnswerCostUsd: number,
+  unpricedCalls: noneIfMissing,
   turns: number,
   agents: number,
   scripts: number,

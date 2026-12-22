@@ -1,7 +1,7 @@
-// Anthropic model prices in USD per million tokens, copied from CATScan's table (app/src/monitor/prices.ts
-// in the CATS repo), which took them from https://platform.claude.com/docs/en/about-claude/pricing on
-// 8 December 2026. Cache write is the 5-minute write. Standard (global) rates. Any other model gets a
-// price only from an explicit MONITOR_PRICES config; a model with no price gets no cost, never a guess.
+// Anthropic model prices in USD per million tokens, read from
+// https://platform.claude.com/docs/en/about-claude/pricing on 22 December 2026. Cache write is the
+// 5-minute write. Standard (global) rates. Any other model gets a price only from MONITOR_PRICES or the
+// owner's prices in Settings; a model with no price gets no cost, never a guess.
 
 export interface ModelPricing {
   inputPerMTok: number | null;
@@ -30,6 +30,7 @@ export const ANTHROPIC_PRICES: PriceTable = {
   'claude-mythos-5-1': { pricing: p(10, 12.5, 0.25, 50) },
   'claude-fable-5': { pricing: p(10, 12.5, 1, 50) },
   'claude-mythos-5': { pricing: p(10, 12.5, 1, 50) },
+  'claude-opus-5-6': { pricing: p(4, 5, 0.2, 20) },
   'claude-opus-5-5': { pricing: p(4, 5, 0.2, 20) },
   'claude-opus-5': { pricing: p(5, 6.25, 0.5, 25) },
   'claude-opus-4-8': { pricing: p(5, 6.25, 0.5, 25) },
@@ -38,6 +39,7 @@ export const ANTHROPIC_PRICES: PriceTable = {
   'claude-opus-4-5': { pricing: p(5, 6.25, 0.5, 25) },
   'claude-opus-4-1': { pricing: p(15, 18.75, 1.5, 75) },
   'claude-opus-4': { pricing: p(15, 18.75, 1.5, 75) },
+  'claude-sonnet-5-6': { pricing: p(2, 2.5, 0.1, 10) },
   'claude-sonnet-5-5': { pricing: p(2, 2.5, 0.1, 10) },
   'claude-sonnet-5': { pricing: p(2, 2.5, 0.2, 10) },
   'claude-sonnet-4-6': { pricing: p(3, 3.75, 0.3, 15) },

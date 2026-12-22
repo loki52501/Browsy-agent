@@ -416,8 +416,8 @@ export interface Model {
   readonly name: string;
   readonly kind: ModelKind;
   readonly contextTokens: number;
-  /** USD per million tokens. */
-  readonly price: { input: number; output: number; cached?: number };
+  /** USD per million tokens: fresh input, output, a cache read (`cached`) and a cache write (`written`). */
+  readonly price: { input: number; output: number; cached?: number; written?: number };
   readonly supports: ModelSupports;
   complete(req: CompleteRequest): Promise<CompleteReply>;
   /** The provider's own tool form (Claude browser toolset, OpenAI functions or computer tool, plain functions). */

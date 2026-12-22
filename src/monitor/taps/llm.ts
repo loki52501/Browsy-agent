@@ -58,7 +58,9 @@ export function traceModel(model: Model, telemetry: Telemetry, providerId: strin
     name: model.name,
     kind: model.kind,
     contextTokens: model.contextTokens,
-    price: model.price,
+    get price() {
+      return model.price;
+    },
     supports: model.supports,
     present: (tools) => model.present(tools),
     compact: (items) =>

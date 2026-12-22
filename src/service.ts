@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { BrowsyAgent } from './agent/agent.ts';
 import { createCrew } from './agent/crew.ts';
 import { createOutcome, DEFAULT_RUBRIC } from './agent/outcome.ts';
@@ -13,9 +13,12 @@ import { createGateway } from './gateway.ts';
 import { openUserMemory, type UserStore } from './memory/userMemory.ts';
 import { ChatModel } from './models/chatModel.ts';
 import { ClaudeModel } from './models/claudeModel.ts';
-import { knownPrice, OPENAI_PRICE_TABLE } from './models/prices.ts';
+import { OPENAI_PRICE_TABLE, priceOf } from './models/prices.ts';
+import type { Price } from './models/items.ts';
 import { endpointOf, modelJudge } from './models/router.ts';
 import { createMonitor } from './monitor/index.ts';
+import { priceFor, pricesFromConfig } from './monitor/pricing.ts';
+import { openPriceBook } from './settings/prices.ts';
 import { startPanel } from './panel/server.ts';
 import { createRunner } from './runner.ts';
 import { openStore } from './store.ts';
@@ -54,13 +57,20 @@ export async function startService(env: Record<string, string | undefined>, log:
   const models = bookRouter(book);
   const config = readConfig(env, models.endpoints());
 
+  // Model prices: the built-in tables and MONITOR_PRICES, under the owner's prices from Settings
+  // (BROWSY_PRICES_FILE, by default prices.json beside the models file or in the data folder).
+  const prices = openPriceBook({
+    file: env.BROWSY_PRICES_FILE || (env.BROWSY_MODELS_FILE ? join(dirname(env.BROWSY_MODELS_FILE), 'prices.json') : join(config.dataDir, 'prices.json')),
+    base: { ...OPENAI_PRICE_TABLE, ...pricesFromConfig(env.MONITOR_PRICES) },
+  });
+
   const eventLog = openStore({ file: join(config.dataDir, 'events.jsonl'), defaults: config.defaults });
   // CATScan: one trace per request, made of spans. MONITOR=off leaves every part as it is.
   const monitor = await createMonitor({
     env,
     dataDir: config.dataDir,
     settings: () => ({ ...eventLog.state().models }),
-    prices: OPENAI_PRICE_TABLE,
+    prices: () => prices.table(),
     taskOf: (traceId) => {
       const task = eventLog.state().tasks.get(traceId as TaskId);
       return task ? { id: task.id, request: task.request, channel: task.channel.kind, status: task.status, createdAt: task.createdAt } : null;
@@ -72,12 +82,13 @@ export async function startService(env: Record<string, string | undefined>, log:
     config.browser.kind === 'notte'
       ? monitor.browser(notteBrowser({ apiKey: config.browser.apiKey, proxies: false, onSession: (sessionId) => monitor.telemetry.annotate({ sessionId }), replayDir: replayDirOf(env, config.dataDir), paymentMode: env.BROWSY_PAYMENT_MODE === 'live' ? 'live' : 'test' }), { proxies: false })
       : monitor.browser(localChrome({ headless: config.browser.headless }), { headless: config.browser.headless });
+  // A model's usage reads its price at each call, so a price changed in Settings applies from the next call.
   const unpriced = new Set<string>();
-  const price = (model: string) => {
-    const listed = knownPrice(model);
+  const price = (model: string) => (): Price => {
+    const listed = priceOf(priceFor(model, prices.table()));
     if (!listed && !unpriced.has(model)) {
       unpriced.add(model);
-      log(`No list price is known for model "${model}": its sessions count tokens but no cost. Set MONITOR_PRICES to price it in CATScan.`);
+      log(`No price is known for model "${model}": its calls count tokens but no cost. Set its price on the Settings screen.`);
     }
     return listed ?? { input: 0, output: 0 };
   };
@@ -161,7 +172,11 @@ export async function startService(env: Record<string, string | undefined>, log:
     return undefined;
   };
   const settings: PanelSettings = {
-    view: () => ({ endpoints: book.list(), roles: store.state().models, pending: book.pending(), owner: owner !== undefined }),
+    view: () => ({ endpoints: book.list(), roles: store.state().models, pending: book.pending(), owner: owner !== undefined, prices: prices.rows() }),
+    setPrice(model, price) {
+      prices.set(model, price);
+      return prices.rows();
+    },
     async propose(input) {
       if (owner === undefined) return { ok: false, error: 'No Telegram chat is allowed (TELEGRAM_ALLOWED_CHAT_IDS), so a change cannot be confirmed.' };
       const asked = book.propose(input);

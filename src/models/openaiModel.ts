@@ -11,15 +11,15 @@ import type { CompleteReply, CompleteRequest, Item, Model, ModelSupports, Tool, 
 import { isRecord, postJson } from './http.ts';
 import type { Price } from './items.ts';
 import { compactItems, countOf, NOT_RUN, resultImages, resultText, sealReply, toTurns, usageOf } from './items.ts';
-import { listPrice } from './prices.ts';
+import { livePrice } from './prices.ts';
 
 export type OpenAIModelOptions = {
   apiKey: string;
   model: string;
   baseUrl?: string;
   contextTokens?: number;
-  /** USD per million tokens. Needed for a model that is not in the price list. */
-  price?: Price;
+  /** USD per million tokens, or where to read it at each call. Needed for a model that is not in the price list. */
+  price?: Price | (() => Price);
   name?: string;
   /** Extra request fields, for example `{ reasoning: { effort: 'high' } }`. */
   body?: Record<string, unknown>;
@@ -75,7 +75,7 @@ export class OpenAIModel implements Model {
   readonly kind = 'openai';
   readonly name: string;
   readonly contextTokens: number;
-  readonly price: Price;
+  readonly #price: () => Price;
   readonly supports: ModelSupports = { steering: true, answerLaterTools: false, ownBrowserTools: false };
   readonly #opts: OpenAIModelOptions;
   readonly #url: string;
@@ -87,7 +87,11 @@ export class OpenAIModel implements Model {
     this.#url = (opts.baseUrl ?? 'https://api.openai.com/v1').replace(/\/+$/, '') + '/responses';
     this.name = opts.name ?? opts.model;
     this.contextTokens = opts.contextTokens ?? 128_000;
-    this.price = listPrice(opts.model, opts.price);
+    this.#price = livePrice(opts.model, opts.price);
+  }
+
+  get price(): Price {
+    return this.#price();
   }
 
   /** `strict: false` because a tool's schema is not required to meet strict mode's rules (every field required, no extra fields). */

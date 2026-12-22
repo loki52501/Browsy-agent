@@ -21,15 +21,15 @@ import { BROWSER_RULES, planTools, toolResultBlock } from './claudeBrowser.ts';
 import { isRecord, postJson } from './http.ts';
 import type { Price } from './items.ts';
 import { compactItems, countOf, mapSealed, NOT_RUN, resultText, sealReply, toTurns, usageOf } from './items.ts';
-import { listPrice } from './prices.ts';
+import { livePrice } from './prices.ts';
 
 export type ClaudeModelOptions = {
   apiKey: string;
   model: string;
   baseUrl?: string;
   contextTokens?: number;
-  /** USD per million tokens. Needed for a model that is not in the price list. */
-  price?: Price;
+  /** USD per million tokens, or where to read it at each call. Needed for a model that is not in the price list. */
+  price?: Price | (() => Price);
   name?: string;
   /** The API requires an output limit on every request. A much larger one needs a streamed request, which this class does not make. */
   maxOutputTokens?: number;
@@ -117,7 +117,7 @@ export class ClaudeModel implements Model {
   readonly kind = 'claude';
   readonly name: string;
   readonly contextTokens: number;
-  readonly price: Price;
+  readonly #price: () => Price;
   readonly supports: ModelSupports = { steering: true, answerLaterTools: false, ownBrowserTools: true };
   readonly #opts: ClaudeModelOptions;
   readonly #url: string;
@@ -129,7 +129,11 @@ export class ClaudeModel implements Model {
     this.#url = (opts.baseUrl ?? 'https://api.anthropic.com').replace(/\/+$/, '').replace(/\/v1$/, '') + '/v1/messages';
     this.name = opts.name ?? opts.model;
     this.contextTokens = opts.contextTokens ?? 200_000;
-    this.price = listPrice(opts.model, opts.price);
+    this.#price = livePrice(opts.model, opts.price);
+  }
+
+  get price(): Price {
+    return this.#price();
   }
 
   #plan(tools: Tool[]): ToolPlan {

@@ -75,7 +75,7 @@ function summary(over: Partial<TraceSummary> = {}): TraceSummary {
     toolErrors: 2,
     tokens: { input: 10_000, output: 2_000, cacheRead: 50_000, cacheWrite: 0 },
     costUsd: 0.19,
-    afterAnswerCostUsd: 0,
+    afterAnswerCostUsd: 0, unpricedCalls: 0,
     turns: 4,
     agents: 3,
     scripts: 1,

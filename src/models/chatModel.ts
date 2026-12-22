@@ -4,14 +4,14 @@
 import type { ChatMessage, CompleteReply, CompleteRequest, Item, Model, ModelEndpoint, ModelSupports, Tool, Usage } from '../contracts.ts';
 import type { Price } from './items.ts';
 import { compactItems, resultText, toTurns, usageOf } from './items.ts';
-import { listPrice } from './prices.ts';
+import { livePrice } from './prices.ts';
 
 export type ChatModelOptions = {
   endpoint: ModelEndpoint;
   /** The model id the endpoint serves. */
   model: string;
-  /** USD per million tokens. Needed for a model that is not in the price list. */
-  price?: Price;
+  /** USD per million tokens, or where to read it at each call. Needed for a model that is not in the price list. */
+  price?: Price | (() => Price);
   name?: string;
   /** How many of the newest items compact() keeps as they are. */
   keepRecent?: number;
@@ -42,7 +42,7 @@ export class ChatModel implements Model {
   readonly kind = 'chat';
   readonly name: string;
   readonly contextTokens: number;
-  readonly price: Price;
+  readonly #price: () => Price;
   readonly supports: ModelSupports = { steering: true, answerLaterTools: false, ownBrowserTools: false };
   readonly #opts: ChatModelOptions;
   readonly #now: () => number;
@@ -52,7 +52,11 @@ export class ChatModel implements Model {
     this.#now = opts.now ?? Date.now;
     this.name = opts.name ?? opts.model;
     this.contextTokens = opts.endpoint.contextTokens;
-    this.price = listPrice(opts.model, opts.price);
+    this.#price = livePrice(opts.model, opts.price);
+  }
+
+  get price(): Price {
+    return this.#price();
   }
 
   present(tools: Tool[]): unknown[] {

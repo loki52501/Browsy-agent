@@ -92,8 +92,8 @@ export interface MonitorOptions {
   taskOf?: (traceId: string) => TaskInfo | null;
   /** A store to use instead of the file or Postgres store (tests). */
   store?: TelemetryStore;
-  /** Prices for models the built-in table does not have. A built-in or MONITOR_PRICES entry wins over these. */
-  prices?: PriceTable;
+  /** The price table each call is costed by, read at the call, so a changed price applies from the next call. Default: the built-in Anthropic table with MONITOR_PRICES. */
+  prices?: () => PriceTable;
 }
 
 export interface Monitor {
@@ -148,7 +148,8 @@ export async function createMonitor(opts: MonitorOptions): Promise<Monitor> {
     };
   }
 
-  const prices = { ...opts.prices, ...pricesFromConfig(opts.env.MONITOR_PRICES) };
+  const configured = pricesFromConfig(opts.env.MONITOR_PRICES);
+  const prices = opts.prices ?? (() => configured);
   const databaseUrl = opts.env.DATABASE_URL?.trim();
   const storeName = opts.store ? 'custom' : databaseUrl ? 'postgres' : 'file';
   // Postgres only when asked for, so its optional driver is loaded only then.
@@ -180,7 +181,7 @@ export async function createMonitor(opts: MonitorOptions): Promise<Monitor> {
     metrics,
     payloads: config.payloads,
     price: (model, tokens, providerId) => {
-      const cost = costUsd(model, tokens, prices, providerId);
+      const cost = costUsd(model, tokens, prices(), providerId);
       if (cost === null) metrics.add(`monitor.unpriced.${model}`, 1, 1);
       return cost;
     },

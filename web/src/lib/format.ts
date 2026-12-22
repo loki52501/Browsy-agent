@@ -11,6 +11,18 @@ export function ms(v: number | null | undefined): string {
   return `${h}h ${String(m % 60).padStart(2, "0")}m`;
 }
 
+/** One model call's cost: "not priced" when its model has no price, never $0. */
+export function callCost(v: number | null): string {
+  return v === null ? "not priced" : usd(v);
+}
+
+/** A total over model calls, of which `unpriced` had no price and are not in `v`. */
+export function totalCost(v: number, calls: number, unpriced: number): string {
+  if (unpriced === 0) return usd(v);
+  if (unpriced >= calls) return "not priced";
+  return `${usd(v)}, partly priced`;
+}
+
 export function usd(v: number | null | undefined): string {
   if (v === null || v === undefined) return "–";
   if (v === 0) return "$0";

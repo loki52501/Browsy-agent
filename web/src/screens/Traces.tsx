@@ -4,7 +4,7 @@ import type { TraceQuery, TraceSortKey, TraceSummary, TracesResponse } from "../
 import { CatsStrip } from "../components/CatsStrip.tsx";
 import { DataTable, type Column } from "../components/DataTable.tsx";
 import { Chip, Loaded, PageHead, Seg, Sheet, Status, Tag } from "../components/ui.tsx";
-import { ms, num, pct, usd, when } from "../lib/format.ts";
+import { ms, num, pct, totalCost, usd, when } from "../lib/format.ts";
 import { useLiveReload } from "../lib/live.ts";
 import { useLoad } from "../lib/load.ts";
 import { rangeKey, RANGES, toRange } from "../lib/range.ts";
@@ -102,7 +102,7 @@ export function Traces() {
     { key: "answerMs", label: "Answer", num: true, sort: (t) => t.answerMs ?? -1, render: (t) => ms(t.answerMs) },
     { key: "ownerWaitMs", label: "Waited for you", num: true, sort: (t) => t.ownerWaitMs, render: (t) => (t.ownerWaitMs ? ms(t.ownerWaitMs) : <span className="muted">–</span>) },
     { key: "layers", label: "Time by layer", render: (t) => (t.workMs > 0 ? <div style={{ width: 120 }}><CatsStrip layerMs={t.layerMs} variant="compact" legend={false} /></div> : null) },
-    { key: "costUsd", label: "Cost", num: true, sort: (t) => t.costUsd, render: (t) => usd(t.costUsd) },
+    { key: "costUsd", label: "Cost", num: true, sort: (t) => t.costUsd, render: (t) => totalCost(t.costUsd, t.llmCalls, t.unpricedCalls) },
     { key: "turns", label: "Turns", num: true, sort: (t) => t.turns, render: (t) => num(t.turns) },
     { key: "llmCalls", label: "Model calls", num: true, sort: (t) => t.llmCalls, render: (t) => num(t.llmCalls) },
     { key: "toolCalls", label: "Tool calls", num: true, sort: (t) => t.toolCalls, render: (t) => (t.toolErrors ? <span title={`${t.toolErrors} failed`}>{num(t.toolCalls)} <span style={{ color: "var(--brick)" }}>({t.toolErrors})</span></span> : num(t.toolCalls)) },

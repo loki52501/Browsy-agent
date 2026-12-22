@@ -130,6 +130,8 @@ export interface TraceSummary {
   tokens: SpanTokens;
   costUsd: number;
   afterAnswerCostUsd: number;
+  /** Model calls with no price: the costs above leave them out. */
+  unpricedCalls: number;
   turns: number;
   /** Agents in the tree, the root included. */
   agents: number;

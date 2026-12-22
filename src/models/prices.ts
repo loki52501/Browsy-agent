@@ -3,7 +3,7 @@
 //   https://platform.openai.com/docs/pricing.md
 // A request over a provider's long-context threshold (GPT-5.5 over 272K, Claude Haiku 5.5 over 100K) is
 // billed higher than a Model's one price says.
-import type { PriceTable } from '../monitor/prices.ts';
+import type { PriceEntry, PriceTable } from '../monitor/prices.ts';
 import { priceFor } from '../monitor/pricing.ts';
 import type { Price } from './items.ts';
 
@@ -23,18 +23,27 @@ export const OPENAI_PRICE_TABLE: PriceTable = Object.fromEntries(
   Object.entries(OPENAI_PRICES).map(([model, price]) => [model, { pricing: { inputPerMTok: price.input, outputPerMTok: price.output, cacheReadPerMTok: price.cached ?? null } }]),
 );
 
-/** The list price of a model this file knows, Claude or OpenAI. */
-export function knownPrice(model: string): Price | undefined {
-  const claude = priceFor(model)?.pricing;
-  if (claude && claude.inputPerMTok !== null && claude.outputPerMTok !== null) {
-    return { input: claude.inputPerMTok, output: claude.outputPerMTok, ...(typeof claude.cacheReadPerMTok === 'number' ? { cached: claude.cacheReadPerMTok } : {}) };
-  }
-  return OPENAI_PRICES[model];
+/** A monitor price entry as a Model's price; none when its input or output price is not set. */
+export function priceOf(entry: PriceEntry | null | undefined): Price | undefined {
+  const p = entry?.pricing;
+  if (!p || p.inputPerMTok === null || p.outputPerMTok === null) return undefined;
+  return {
+    input: p.inputPerMTok,
+    output: p.outputPerMTok,
+    ...(typeof p.cacheReadPerMTok === 'number' ? { cached: p.cacheReadPerMTok } : {}),
+    ...(typeof p.cacheWritePerMTok === 'number' ? { written: p.cacheWritePerMTok } : {}),
+  };
 }
 
-/** The price given, or the list price of a known model. An unknown model needs a price, so cost is never silently zero. */
-export function listPrice(model: string, given?: Price): Price {
+/** The list price of a model this file knows, Claude or OpenAI. */
+export function knownPrice(model: string): Price | undefined {
+  return priceOf(priceFor(model)) ?? OPENAI_PRICES[model];
+}
+
+/** Where a Model reads its price at each call: the one given, or the list price of a known model. An unknown model needs a price, so cost is never silently zero. */
+export function livePrice(model: string, given?: Price | (() => Price)): () => Price {
+  if (typeof given === 'function') return given;
   const price = given ?? knownPrice(model);
   if (!price) throw new Error(`No list price is known for model "${model}". Pass its price (USD per million tokens) when creating the model.`);
-  return price;
+  return () => price;
 }

@@ -6,7 +6,9 @@ import { useLoad } from "../lib/load.ts";
 type Kind = "openai" | "anthropic";
 type EndpointView = { name: string; kind: Kind; baseUrl: string | null; hasKey: boolean; keyEnds: string | null; keySetAt: number | null };
 type Choice = { endpoint: string; model: string };
-type SettingsView = { endpoints: EndpointView[]; roles: Record<string, Choice>; pending: { name: string; kind: Kind; what: string; expiresAt: number } | null; owner: boolean };
+type Price = { input: number; output: number; cacheRead: number | null; cacheWrite: number | null };
+type PriceRow = { model: string; builtIn: Price | null; owner: Price | null };
+type SettingsView = { endpoints: EndpointView[]; roles: Record<string, Choice>; pending: { name: string; kind: Kind; what: string; expiresAt: number } | null; owner: boolean; prices: PriceRow[] };
 
 const ROLE_TEXT: Record<string, string> = {
   lead: "Every agent of a request: the orchestrator, subordinates and workers.",
@@ -36,7 +38,7 @@ export function Settings() {
   }, [d?.pending, load.reload]);
   return (
     <>
-      <PageHead title="Settings" sub="Model endpoints, their keys, and which model each role uses. This panel has no sign-in, so a key is write-only and a key or address change waits for your yes in Telegram." />
+      <PageHead title="Settings" sub="Model endpoints, their keys, which model each role uses, and what each model costs. This panel has no sign-in, so a key is write-only and a key or address change waits for your yes in Telegram." />
       {load.error ? <p style={{ color: "var(--brick)" }}>{load.error}</p> : null}
       {!d ? (
         <p className="muted">Loading…</p>
@@ -49,6 +51,7 @@ export function Settings() {
           ) : null}
           <Roles view={d} onChanged={load.reload} />
           <Endpoints view={d} onChanged={load.reload} />
+          <Prices view={d} onChanged={load.reload} />
         </div>
       )}
     </>
@@ -202,5 +205,122 @@ function EndpointForm({ base, owner, onDone }: { base: EndpointView | null; owne
       </div>
       {error ? <p style={{ color: "var(--brick)", margin: 0 }}>{error}</p> : null}
     </form>
+  );
+}
+
+const PRICE_FIELDS = [
+  ["input", "Input"],
+  ["output", "Output"],
+  ["cacheRead", "Cache read"],
+  ["cacheWrite", "Cache write"],
+] as const;
+
+/** The roles' models first, then the rest of the table by id. */
+function priceOrder(view: SettingsView): PriceRow[] {
+  const used = new Set(Object.values(view.roles).map((c) => c.model));
+  return [...view.prices].sort((a, b) => Number(used.has(b.model)) - Number(used.has(a.model)) || a.model.localeCompare(b.model));
+}
+
+function Prices({ view, onChanged }: { view: SettingsView; onChanged: () => void }) {
+  const [adding, setAdding] = useState(false);
+  const unpricedRoles = Object.values(view.roles).filter((c) => !view.prices.some((p) => p.model === c.model && (p.owner ?? p.builtIn)));
+  return (
+    <Sheet title="Model prices" aside="dollars per million tokens; a change applies live, from the next model call">
+      <p className="muted" style={{ marginTop: 0 }}>
+        Each call's cost is its fresh input, output, cache read and cache write tokens times these prices, for the model's own usage and for CATScan. Your price overrides the built-in one. A model with no price shows as not priced, never $0. An empty cache price is costed as input.
+      </p>
+      {unpricedRoles.length ? (
+        <div className="notice" role="status">
+          <b>Not priced:</b> {unpricedRoles.map((c) => c.model).join(", ")}. Add its price below to cost its calls.
+        </div>
+      ) : null}
+      <table className="data" aria-label="Model prices">
+        <thead>
+          <tr>
+            <th>Model</th>
+            {PRICE_FIELDS.map(([, label]) => (
+              <th key={label} className="num">
+                {label}
+              </th>
+            ))}
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {priceOrder(view).map((row) => (
+            <PriceEditor key={`${row.model}-${JSON.stringify(row.owner)}`} row={row} onChanged={onChanged} />
+          ))}
+          {adding ? <PriceEditor row={{ model: "", builtIn: null, owner: null }} onChanged={() => (setAdding(false), onChanged())} /> : null}
+        </tbody>
+      </table>
+      {adding ? null : (
+        <button className="btn small" style={{ marginTop: 10 }} onClick={() => setAdding(true)}>
+          Price another model
+        </button>
+      )}
+    </Sheet>
+  );
+}
+
+const shown = (v: number | null | undefined): string => (v === null || v === undefined ? "" : String(v));
+
+function PriceEditor({ row, onChanged }: { row: PriceRow; onChanged: () => void }) {
+  const current = row.owner ?? row.builtIn;
+  const [model, setModel] = useState(row.model);
+  const [values, setValues] = useState<Record<string, string>>(Object.fromEntries(PRICE_FIELDS.map(([key]) => [key, shown(current?.[key])])));
+  const [error, setError] = useState<string | null>(null);
+  const changed = !row.model || PRICE_FIELDS.some(([key]) => values[key] !== shown(current?.[key]));
+  const asNumber = (raw: string | undefined): number | null => (raw === undefined || raw.trim() === "" ? null : Number(raw));
+  return (
+    <tr>
+      <td>
+        {row.model ? <span className="mono">{row.model}</span> : <input className="input mono" aria-label="Model id" value={model} onChange={(e) => setModel(e.target.value)} placeholder="model id" spellCheck={false} />}
+        <div className="muted">{row.owner ? (row.builtIn ? "your price (built-in replaced)" : "your price") : row.builtIn ? "built-in" : "not priced"}</div>
+        {error ? <div style={{ color: "var(--brick)" }}>{error}</div> : null}
+      </td>
+      {PRICE_FIELDS.map(([key, label]) => (
+        <td key={key} className="num">
+          <input
+            className="input mono"
+            style={{ width: 80, textAlign: "right" }}
+            inputMode="decimal"
+            aria-label={`${row.model || "new model"} ${label} $ per million tokens`}
+            value={values[key] ?? ""}
+            placeholder={key === "cacheRead" || key === "cacheWrite" ? "as input" : ""}
+            onChange={(e) => setValues({ ...values, [key]: e.target.value })}
+          />
+        </td>
+      ))}
+      <td>
+        <div className="settings-inputs">
+          <button
+            className="btn small"
+            disabled={!changed || !model.trim()}
+            onClick={async () => {
+              const prices = PRICE_FIELDS.map(([key]) => [key, asNumber(values[key])] as const);
+              if (prices.some(([, v]) => v !== null && !Number.isFinite(v))) return setError("A price is a number of dollars per million tokens.");
+              const body = { model: model.trim(), ...Object.fromEntries(prices) };
+              const err = await post("/api/settings/prices", body);
+              setError(err);
+              if (!err) onChanged();
+            }}
+          >
+            Save
+          </button>
+          {row.owner ? (
+            <button
+              className="btn small ghost"
+              onClick={async () => {
+                const err = await post("/api/settings/prices", { model: row.model, reset: true });
+                setError(err);
+                if (!err) onChanged();
+              }}
+            >
+              {row.builtIn ? "Use built-in" : "Remove"}
+            </button>
+          ) : null}
+        </div>
+      </td>
+    </tr>
   );
 }

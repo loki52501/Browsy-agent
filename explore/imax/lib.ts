@@ -6,6 +6,7 @@
 //   node scripts/monitor-report.ts last --data <IMAX_OUT>
 // or look at it on the Trace screen with
 //   node web/scripts/panel.ts <IMAX_OUT>
+import { pricesFromConfig } from '../../src/monitor/pricing.ts';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCrew } from '../../src/agent/crew.ts';
@@ -35,7 +36,8 @@ export const RULES =
   'Rules for this run: never log in, never type any personal detail, never buy anything. If a page demands a login, a phone number, an email or a payment, stop there and say so in your answer. Nobody is available to answer questions, so do not use ask_user or hand_over.';
 const NOBODY = 'Nobody is available. Do not get past this. Finish with what you have and say where you stopped.';
 
-export const monitor = await createMonitor({ env, dataDir: OUT, settings: () => ({ model: `${model.endpoint}:${model.model}` }), prices: OPENAI_PRICE_TABLE });
+const PRICES = { ...OPENAI_PRICE_TABLE, ...pricesFromConfig(env.MONITOR_PRICES) };
+export const monitor = await createMonitor({ env, dataDir: OUT, settings: () => ({ model: `${model.endpoint}:${model.model}` }), prices: () => PRICES });
 /** The trace of this run: one per process. */
 export const runId = `imax-${stamp}`;
 

@@ -322,7 +322,7 @@ test('claude: kind and what it supports', () => {
   const model = claude();
   assert.equal(model.kind, 'claude');
   assert.equal(model.name, 'claude-opus-5-5');
-  assert.deepEqual(model.price, { input: 4, output: 20, cached: 0.2 });
+  assert.deepEqual(model.price, { input: 4, output: 20, cached: 0.2, written: 5 });
   assert.deepEqual(model.supports, { steering: true, answerLaterTools: false, ownBrowserTools: true });
 });
 

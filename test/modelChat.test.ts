@@ -113,7 +113,7 @@ test('chat: runs over the Anthropic endpoint too, with tools in that endpoint\'s
   assert.deepEqual(fake.seen[0]?.body.tools, model.present([click]));
   assert.deepEqual(fake.seen[0]?.body.tools, [{ name: 'click', description: 'The click tool.', input_schema: click.inputs }]);
   assert.deepEqual(bare(reply.items), [{ kind: 'message', role: 'assistant', text: 'hi' }]);
-  assert.deepEqual(model.price, { input: 0.1, output: 0.5, cached: 0.01 }, 'a listed model needs no price');
+  assert.deepEqual(model.price, { input: 0.1, output: 0.5, cached: 0.01, written: 0.125 }, 'a listed model needs no price');
 });
 
 test('chat: a model without a known price is refused when created', () => {

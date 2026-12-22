@@ -297,7 +297,7 @@ describe('pricing', () => {
 
   test('matches a dated snapshot id and gives no price for an unknown model', () => {
     close(costUsd('claude-haiku-4-5-20251001', { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 }), 1);
-    assert.equal(costUsd('claude-opus-5-6', { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }), null);
+    assert.equal(costUsd('claude-unknown-9', { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }), null);
     assert.equal(costUsd('gpt-5.5', { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }), null);
   });
 

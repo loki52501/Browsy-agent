@@ -1,11 +1,14 @@
 // The monitoring panel: one HTML page plus a small JSON and Server-Sent Events API over the event store,
 // and CATScan's screens (the web/ package's build) at /monitor over its read API at /monitor/api.
 import type { EndpointInput, EndpointView, PendingView } from '../settings/endpoints.ts';
+import { parseOwnerPrice, type OwnerPrice, type PriceRow } from '../settings/prices.ts';
 
 /** What the panel needs of Settings. view() never holds a key. */
 export interface PanelSettings {
-  view(): { endpoints: EndpointView[]; roles: Record<string, unknown>; pending: PendingView | null; owner: boolean };
+  view(): { endpoints: EndpointView[]; roles: Record<string, unknown>; pending: PendingView | null; owner: boolean; prices: PriceRow[] };
   propose(input: EndpointInput): Promise<{ ok: true; pending: PendingView } | { ok: false; error: string }>;
+  /** The owner's price of a model (null: back to the built-in one), live from the next call. Prices are not secret, so no confirmation. */
+  setPrice(model: string, price: OwnerPrice | null): PriceRow[];
 }
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -176,6 +179,18 @@ export async function startPanel(opts: {
       };
       const result = await opts.settings.propose(input);
       return result.ok ? json(res, 202, { pending: result.pending }) : json(res, 400, { error: result.error });
+    }
+
+    if (path === '/api/settings/prices' && req.method === 'POST') {
+      if (!opts.settings) return json(res, 404, { error: 'Settings are not available here.' });
+      if (!req.headers.origin) return json(res, 403, { error: 'Send this from the Settings screen.' });
+      const body = (await readJson(req)) as Record<string, unknown> | null;
+      const model = typeof body?.model === 'string' ? body.model.trim() : '';
+      if (!body || !model) return json(res, 400, { error: 'Send JSON {"model", "input", "output", "cacheRead"?, "cacheWrite"?}, or {"model", "reset": true}.' });
+      if (body.reset === true) return json(res, 200, { prices: opts.settings.setPrice(model, null) });
+      const price = parseOwnerPrice(body);
+      if (typeof price === 'string') return json(res, 400, { error: price });
+      return json(res, 200, { prices: opts.settings.setPrice(model, price) });
     }
 
     if (req.method === 'POST') {

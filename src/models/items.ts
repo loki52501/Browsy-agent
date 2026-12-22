@@ -105,12 +105,12 @@ export type Price = Model['price'];
 /** Token counts of one request. `input` includes `cached` and `written`. */
 type Tokens = { input: number; output: number; cached?: number; written?: number };
 
-/** `writeRate` is what a token written to the provider's cache costs, as a multiple of the input price. */
+/** `writeRate` is what a token written to the provider's cache costs, as a multiple of the input price, when the price has no `written`. */
 export function usageOf(price: Price, tokens: Tokens, ms: number, writeRate = 1): Usage {
   const cached = tokens.cached ?? 0;
   const written = tokens.written ?? 0;
   const fresh = tokens.input - cached - written;
-  const costUsd = (fresh * price.input + written * price.input * writeRate + cached * (price.cached ?? price.input) + tokens.output * price.output) / 1_000_000;
+  const costUsd = (fresh * price.input + written * (price.written ?? price.input * writeRate) + cached * (price.cached ?? price.input) + tokens.output * price.output) / 1_000_000;
   return { input: tokens.input, output: tokens.output, ...(tokens.cached === undefined ? {} : { cached }), costUsd, ms };
 }
 
