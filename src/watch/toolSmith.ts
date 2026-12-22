@@ -27,6 +27,9 @@ const slug = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g,
 /** The element a step used, from the label the agent records: the tool's first line, `type e2 (textbox "Search"): ok.`, or a bare `textbox "Search"`. */
 const ELEMENT_LABEL = /^(?:\w+ e\d+ \((\w+) "(.*)"\)[:.]|(\w+) "(.*)"$)/s;
 
+/** Tools that only look at the page. On a page that keeps moving their effect records as changed, so the name decides. */
+const READS = new Set(['snapshot', 'find', 'read_page', 'read_text', 'screenshot', 'zoom', 'wait']);
+
 /** Steps that act on the page, so a wait for their effect follows them. type counts only with submit. */
 const changesPage = (step: Step): boolean => step.kind === 'go_to' || step.kind === 'click' || step.kind === 'choose' || (step.kind === 'type' && step.submit === true);
 const targetOf = (step: Step | undefined): StepTarget | undefined => (step && 'target' in step ? step.target : undefined);
@@ -43,7 +46,7 @@ function inputFor(built: Built, base: string, description: string, value: string
 /** One recorded step as a recipe step, or null for a step that only looked at the page or waited. */
 function stepFor(span: SpanRecord, action: Record<string, unknown>, built: Built): Step | null {
   const tool = typeof action.tool === 'string' ? action.tool : span.name;
-  if (span.attrs.effect === 'read' || tool === 'snapshot' || tool === 'wait') return null;
+  if (span.attrs.effect === 'read' || READS.has(tool)) return null;
   const found = ELEMENT_LABEL.exec(typeof span.attrs.label === 'string' ? span.attrs.label : '');
   const element = found ? { role: found[1] ?? found[3] ?? '', name: found[2] ?? found[4] ?? '' } : null;
   const target = (): StepTarget => {

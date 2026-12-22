@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import type { Action, FixId, TaskId } from '../src/contracts.ts';
+import type { FixId, TaskId } from '../src/contracts.ts';
 import { findChrome, localChrome } from '../src/browser/local.ts';
 import type { SpanRecord } from '../src/monitor/model.ts';
 import { createMemoryTelemetry } from '../src/monitor/store/memory.ts';
@@ -33,7 +33,8 @@ after(async () => {
   rmSync(tempDir, { recursive: true, force: true });
 });
 
-type Recorded = { action: Action; label?: string; effect?: string; status?: SpanRecord['status'] };
+/** A step as the agent called it: browser tool names including reads such as find and read_page. */
+type Recorded = { action: { tool: string; [arg: string]: unknown }; label?: string; effect?: string; status?: SpanRecord['status'] };
 
 /** Writes one agent's run as the agent loop records it: a tool span per step, the action as its payload input. */
 async function recordRun(store: TelemetryStore, task: string, steps: Recorded[], status: SpanRecord['status'] = 'ok'): Promise<TaskId> {
@@ -106,6 +107,46 @@ test('a click on the option the typing opened becomes choose, and the recipe pas
   assert.deepEqual(draft.steps.at(-1), { kind: 'wait_for', text: { text: 'Flights from DEL' } });
   const admission = await admit(draft, { library: openRecipeLibrary(), browser: localChrome({ tempDir }), replay: { waitMs: 3000 } });
   assert.deepEqual(admission.runs.map((r) => r.detail), ['passed', 'passed', 'passed']);
+});
+
+/** The real Cleartrip steps of trace imax-2026-12-22T00-59-18-892Z, as the owner listed them: the page keeps changing, so the reads record as changed. */
+const cleartripRun = (): Recorded[] => [
+  { action: { tool: 'navigate', url: 'https://www.cleartrip.com/flights' }, label: 'navigate https://www.cleartrip.com/flights', effect: 'navigated' },
+  { action: { tool: 'click', ref: 'e1' }, label: 'click e1 (button "close (icon)"): ok.' },
+  { action: { tool: 'click', ref: 'e2' }, label: 'click e2 (textbox "Where from?"): ok.' },
+  { action: { tool: 'click', ref: 'e3' }, label: 'click e3 (textbox "Where to?"): ok.' },
+  { action: { tool: 'type', ref: 'e3', text: 'New Delhi' }, label: 'type e3 (textbox "Where to?"): ok.' },
+  { action: { tool: 'find', query: 'New Delhi' }, label: 'find "New Delhi": 10 matches' },
+  { action: { tool: 'click', ref: 'e9' }, label: 'click e9 (p "New Delhi, IN - Indira Gandhi Airport (DEL)"): ok.' },
+  { action: { tool: 'click', ref: 'e4' }, label: 'click e4 (button "Wed, Dec 23"): ok.' },
+  { action: { tool: 'click', ref: 'e5' }, label: 'click e5 (gridcell "Thu Jan 14 2027"): ok.' },
+  { action: { tool: 'click', ref: 'e6' }, label: 'click e6 (button "Search Flights"): ok.' },
+  { action: { tool: 'read_page' }, label: 'read_page: ok.' },
+  { action: { tool: 'click', ref: 'e2' }, label: 'click e2 (textbox "Where from?"): ok.' },
+  { action: { tool: 'find', query: 'Bengaluru Kempegowda' }, label: 'find "Bengaluru Kempegowda": 2 matches' },
+  { action: { tool: 'click', ref: 'e7' }, label: 'click e7 (p "Bengaluru, IN - Kempegowda International Airport"): ok.' },
+  { action: { tool: 'click', ref: 'e6' }, label: 'click e6 (button "Search Flights"): ok.', effect: 'navigated' },
+];
+
+test('the real Cleartrip run: the reads are left out though the page changed under them, and the early Search is dropped', async () => {
+  const store = createMemoryTelemetry();
+  const traces = catscanTraces(store);
+  const trace = await traces.getTrace(await recordRun(store, 'task-cleartrip', cleartripRun()));
+  const draft = await createToolSmith({ traces }).fromWorkingRun(trace, { success: 'Bengaluru', name: 'cleartrip_search' });
+  const acting = draft.steps.filter((step) => step.kind !== 'wait_for').map((step) => `${step.kind} ${'target' in step && step.target && 'text' in step.target.name ? step.target.name.text : ''}`.trim());
+  assert.deepEqual(acting, [
+    'go_to',
+    'click close (icon)',
+    'click Where from?',
+    'click Where to?',
+    'type Where to?',
+    'choose Where to?',
+    'click Wed, Dec 23',
+    'click Thu Jan 14 2027',
+    'click Where from?',
+    'click Bengaluru, IN - Kempegowda International Airport',
+    'click Search Flights',
+  ]);
 });
 
 test('a recipe is only learned from a run that worked and whose steps can be repeated', async () => {
