@@ -15,6 +15,8 @@ export interface MachineLease {
   acquire(priority: Priority, opts?: { waitMs?: number; signal?: AbortSignal }): Promise<() => void>;
   /** Whether someone holds it now. */
   held(): boolean;
+  /** Whether a live task is waiting for it: background work holding it then gives way (pauses its machine and lets go). */
+  liveWaiting(): boolean;
 }
 
 type Waiter = { priority: Priority; grant: (release: () => void) => void };
@@ -43,6 +45,7 @@ export function createLease(): MachineLease {
 
   return {
     held: () => holder,
+    liveWaiting: () => queue.some((w) => w.priority === 'live'),
     acquire(priority, opts = {}) {
       if (!holder) {
         holder = true;

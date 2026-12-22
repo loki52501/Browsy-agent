@@ -24,7 +24,7 @@ import { openBaselines } from './watch/baseline.ts';
 import { createFixer, FIXER_INSTRUCTIONS, FIXER_OUTPUT } from './watch/fixer.ts';
 import { siteKey } from './recipes/check.ts';
 import { createComputers } from './computer/computers.ts';
-import { createLease } from './computer/lease.ts';
+import { createFileLease } from './computer/fileLease.ts';
 import { smolClient } from './jobs/smol.ts';
 import { openRecipeLibrary } from './recipes/library.ts';
 import { useRecipeTool } from './recipes/tool.ts';
@@ -93,7 +93,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   const library = openRecipeLibrary({ file: join(config.dataDir, 'watch', 'recipes.jsonl'), onBadLine: (line) => log(`Recipe not loaded: ${line}`) });
   // The agents' computers: a smol machine per person, paused between requests. Without smol, workers have none.
   const computers = config.computer
-    ? createComputers({ smol: smolClient({ apiKey: config.computer.smolApiKey, ...(config.computer.smolBaseUrl ? { baseUrl: config.computer.smolBaseUrl } : {}) }), lease: createLease(), image: { type: 'smolmachine', reference: config.computer.image }, telemetry: monitor.telemetry })
+    ? createComputers({ smol: smolClient({ apiKey: config.computer.smolApiKey, ...(config.computer.smolBaseUrl ? { baseUrl: config.computer.smolBaseUrl } : {}) }), lease: createFileLease(join(config.dataDir, 'lease')), image: { type: 'smolmachine', reference: config.computer.image }, telemetry: monitor.telemetry })
     : undefined;
   await computers?.tidy().catch((error: unknown) => log(`Could not tidy the agents' computers: ${error instanceof Error ? error.message : String(error)}`));
   const tools = createRegistry(coreTools({ filesDir, computer: computers !== undefined, telemetry: monitor.telemetry }), {

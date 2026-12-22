@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { notteBrowser, startNotteSession } from '../src/browser/notte.ts';
 import { smolClient } from '../src/jobs/smol.ts';
+import { createFileLease } from '../src/computer/fileLease.ts';
 import { runToolJob, type ToolJobSpec } from '../src/jobs/toolJob.ts';
 import { createMonitor } from '../src/monitor/index.ts';
 import { openRecipeLibrary } from '../src/recipes/library.ts';
@@ -72,6 +73,8 @@ const result = await runToolJob(job, {
   telemetry: monitor.telemetry,
   ...(env.BROWSY_TOOL_MODEL ? { model: env.BROWSY_TOOL_MODEL } : {}),
   log: console.log,
+  // The same lock file the service's computers take, so the job never holds the machine a live request needs.
+  lease: createFileLease(join(dataDir, 'lease')),
 });
 await monitor.stop();
 console.log(JSON.stringify({ job: job.id, status: result.status, reason: result.reason, recipe: result.recipe?.id, runs: result.runs?.map((r) => `${r.n}: ${r.detail}`), usage: result.usage }, null, 2));

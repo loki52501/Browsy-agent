@@ -7,6 +7,7 @@
 //
 // No turn, time or spend limit, by the owner's rule. A job that writes nothing new for `stuckMs` is
 // stopped as stuck.
+import type { MachineLease } from '../computer/lease.ts';
 import type { BrowserProvider, Recipe, RecipeTestRun } from '../contracts.ts';
 import type { Telemetry } from '../monitor/Telemetry.ts';
 import type { FileRecipeLibrary } from '../recipes/library.ts';
@@ -36,7 +37,16 @@ export type ToolJobDeps = {
   stuckMs?: number;
   pollMs?: number;
   log?: (line: string) => void;
+  /**
+   * The machine lease the service's computers take too (src/computer/fileLease.ts). The job takes it as
+   * background work before its machine exists, and while it runs gives way to a live task: it pauses
+   * its machine (Claude Code frozen as it is), lets go, waits its turn, then resumes.
+   */
+  lease?: MachineLease;
 };
+
+/** How often a running job looks for a live task waiting for the machine. A live task waits 5 s. */
+const YIELD_CHECK_MS = 250;
 
 export type ToolJobResult = {
   status: 'published' | 'rejected' | 'unknown';
@@ -101,6 +111,7 @@ export async function runToolJob(job: ToolJobSpec, deps: ToolJobDeps): Promise<T
     if (running.length > 0) return { status: 'rejected', reason: `Another tool job's machine exists (${running.map((m) => m.id).join(', ')}). If no job is running, delete it with: node scripts/tool-job.ts --clean`, usage };
 
     const files = buildBundle(job);
+    let release = deps.lease ? await step('machine lease', {}, () => deps.lease!.acquire('background')) : () => undefined;
     const test = await step('test browser', {}, () => deps.testBrowser());
     let machineId: string | undefined;
     let out: Out = { recipe: null, summary: null, stuck: false };
@@ -133,7 +144,20 @@ export async function runToolJob(job: ToolJobSpec, deps: ToolJobDeps): Promise<T
         let quietSince = Date.now();
         let stuck = false;
         for (;;) {
-          await sleep(pollMs);
+          for (let slept = 0; slept < pollMs; slept += YIELD_CHECK_MS) {
+            if (deps.lease?.liveWaiting()) {
+              const lease = deps.lease;
+              await step('machine yield', {}, async () => {
+                await smol.pause(id);
+                release();
+                release = await lease.acquire('background');
+                await smol.resume(id);
+              });
+              // The time paused is not time Claude Code was silent.
+              quietSince = Date.now();
+            }
+            await sleep(Math.min(YIELD_CHECK_MS, pollMs - slept));
+          }
           const metrics = await smol.metrics(id).catch(() => undefined);
           const memory = metrics?.rssMb ?? metrics?.memoryMb;
           if (memory !== undefined) usage.peakMemoryMb = Math.max(usage.peakMemoryMb ?? 0, memory);
@@ -162,6 +186,7 @@ export async function runToolJob(job: ToolJobSpec, deps: ToolJobDeps): Promise<T
         usage.uptimeSeconds = gone.uptimeSeconds;
       }
       await test.stop().catch(() => undefined);
+      release();
     }
 
     usage.turns = out.claude?.num_turns;

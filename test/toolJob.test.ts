@@ -1,6 +1,7 @@
 // The tool job's single path against a fake smol: what the machine is made with, what goes in and
 // comes out, that the machine is always deleted, and that Browsy's own test decides publication.
 // The bundle's harness is also run as it is, against real Chrome, to show it needs nothing else.
+import type { MachineLease } from '../src/computer/lease.ts';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -201,3 +202,24 @@ test('a machine deleted under a running job ends it as unknown, and the test bro
   assert.match(result.reason, /deleted while Claude Code ran/);
   assert.deepEqual(stopped, ['test browser']);
 });
+
+test('a job takes the machine lease as background work and gives way to a live task: its machine paused, the lease let go, then back', { skip, timeout: 120_000 }, async (t) => {
+  const { site, job, deps } = await setup(t);
+  const fake = fakeSmol(site.url);
+  const order: string[] = [];
+  fake.smol.pause = async (id) => void order.push(`pause ${id}`);
+  fake.smol.resume = async (id) => void order.push(`resume ${id}`);
+  let liveWants = 1;
+  const lease: MachineLease = {
+    held: () => true,
+    liveWaiting: () => liveWants-- > 0,
+    async acquire(priority) {
+      order.push(`acquire ${priority}`);
+      return () => void order.push('release');
+    },
+  };
+  const result = await runToolJob(job, { ...deps(fake.smol), lease, pollMs: 300 });
+  assert.equal(result.status, 'published', result.reason);
+  assert.deepEqual(order, ['acquire background', 'pause mach-1', 'release', 'acquire background', 'resume mach-1', 'release']);
+});
+
