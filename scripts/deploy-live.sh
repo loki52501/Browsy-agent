@@ -6,6 +6,12 @@
 #
 #   scripts/deploy-live.sh <commit>
 set -euo pipefail
+# This file is replaced by the checkout below, while bash is still reading it: run from a copy.
+if [ -z "${BROWSY_DEPLOY_COPY:-}" ]; then
+  copy=$(mktemp)
+  cp "$0" "$copy"
+  BROWSY_DEPLOY_COPY=1 exec bash "$copy" "$@"
+fi
 LIVE=${BROWSY_LIVE:-/home/admin/browsy-live}
 APP="$LIVE/app"
 UNIT=browsy
@@ -45,5 +51,5 @@ sudo systemctl start "$UNIT"
 sleep 3
 state=$(systemctl is-active "$UNIT" || true)
 echo "Live: $commit ($(git log -1 --format=%s "$commit")), service $state."
-echo "It replaced $previous. To roll back: $0 $previous"
+echo "It replaced $previous. To roll back: $APP/scripts/deploy-live.sh $previous"
 [ "$state" = active ] || { echo "The service is not active: journalctl -u $UNIT -n 50" >&2; exit 1; }
