@@ -104,7 +104,7 @@ test('crew on a chat model: a request answered from Parallel search starts no wo
   assert.match(checked[0]?.searches ?? '', /Tosca at the Opera\nhttps:\/\/opera\.test\/tosca/);
 
   const instructions = model.requests['When is Tosca on?']?.[0]?.instructions ?? '';
-  assert.match(instructions, /Try web_search first\. If the search results answer the request, answer from them: start no worker and open no browser\./);
+  assert.match(instructions, /decide whether a quick web search can answer the request\. If it can, search, and answer from the results: start no worker and open no browser\./);
   assert.match(instructions, /only when the request needs any of: something that changes by the minute \(seats left, a live price, stock\), something behind a sign-in, an action on a site \(book, fill in, submit\), or a page the search results only point at/);
   assert.match(instructions, /names its sources with their addresses/);
   assert.ok(model.requests['When is Tosca on?']?.[0]?.tools.some((tool) => tool.name === 'web_search' && !tool.server));

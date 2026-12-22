@@ -7,10 +7,16 @@ import { actionIdOf } from './gate.ts';
 import { mismatch, obj, str } from './schema.ts';
 import type { Schema } from './schema.ts';
 
+const COOKIES = /\bcookies?\b|\bconsent (banner|pop-?up|dialog|form)\b/i;
+const COOKIES_ANSWER = 'Do not ask the person about cookies or a consent banner. Decline the non-essential cookies (or reject all), or close the banner, and go on; accept only when the page offers nothing else.';
+
 function youTool(name: string, description: string, inputs: Schema, ask: (args: Record<string, unknown>) => string, answered: Tool['run']): Tool {
   const check: Tool['check'] = (args) => {
     const problem = mismatch(inputs, args);
-    return problem ? { ok: false, message: problem } : { ok: true };
+    if (problem) return { ok: false, message: problem };
+    // A cookie or consent banner is never the person's to decide: the agent declines or closes it itself.
+    if (COOKIES.test(ask(args))) return { ok: false, message: COOKIES_ANSWER };
+    return { ok: true };
   };
   return {
     name,

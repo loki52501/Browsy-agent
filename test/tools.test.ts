@@ -673,3 +673,14 @@ test('the tools work through the monitor\'s wrapper and with the agent pointer; 
   failed(await tool('click').run({ ref: 'e1' }, context(old)), 'unsupported');
   assert.deepEqual(acts, [{ tool: 'probe', target: { ref: 'e1' } }], 'it was asked what is there and never told to click');
 });
+
+test('ask_user never asks the person about cookies or a consent banner', async () => {
+  const { youTools } = await import('../src/tools/you.ts');
+  const ask = youTools().find((tool) => tool.name === 'ask_user')!;
+  const refused = ask.check({ question: 'May I click Accept on cookies to check the dates?' }, { level: 'worker' });
+  assert.equal(refused.ok, false);
+  assert.match(refused.ok ? '' : refused.message, /Decline the non-essential cookies/);
+  assert.equal(ask.check({ question: 'Which city: San Francisco or Oakland?' }, { level: 'worker' }).ok, true);
+  const run = await ask.run({ question: 'Should I accept the cookie banner?' }, { level: 'worker' } as never);
+  assert.equal(run.kind, 'error');
+});
