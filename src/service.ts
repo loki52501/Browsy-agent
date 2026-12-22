@@ -83,10 +83,10 @@ export async function startService(env: Record<string, string | undefined>, log:
 
   // Files the person sends are saved here, and only files in here can be read or uploaded by a tool.
   const filesDir = join(config.dataDir, 'files');
-  // Learned tools from the library sit beside the core tools; a worker gets those of the sites its task names.
+  // Site notes from the library reach a worker on that site. Learned tools stay off: loading one imports
+  // model-written code into this process, and recipes replace them.
   const library = openToolLibrary({ file: join(config.dataDir, 'watch', 'library.jsonl') });
-  const learned = learnedTools({ library, core: coreTools({ filesDir }) });
-  for (const line of await learned.refresh()) log(`Learned tool not loaded: ${line}`);
+  const learned = learnedTools({ library, core: coreTools({ filesDir }), loadCode: false });
   const users = new Map<number, UserStore>();
   const userOf = (chatId: number): UserStore => {
     let user = users.get(chatId);
@@ -140,6 +140,7 @@ export async function startService(env: Record<string, string | undefined>, log:
       smith: createToolSmith({ traces }),
       library,
       learned,
+      learnTools: false,
       browser,
       telemetry: monitor.telemetry,
       file: join(config.dataDir, 'watch', 'fixes.jsonl'),

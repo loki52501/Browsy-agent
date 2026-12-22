@@ -19,6 +19,8 @@ export type RepairDeps = {
   smith: ToolSmith;
   library: FileToolLibrary;
   learned: LearnedTools;
+  /** False: a learned_tool fix is not built, because building one runs model-written code here. */
+  learnTools?: boolean;
   /** Where a new tool is tested: a fresh browser per run. */
   browser: BrowserProvider;
   telemetry: Telemetry;
@@ -63,6 +65,7 @@ export function createRepair(deps: RepairDeps): Repair {
       return settle('accepted', 'fixed', `Site note for ${flag.site}: ${fix.change}`);
     }
 
+    if (deps.learnTools === false) return settle('rejected', 'open', `Fix ${fix.id} asks for a learned tool, and learned tools are off until recipes replace them.`);
     // A learned tool, from the steps of the agent the flag points at.
     const owner = evidence.run && agentsOf(evidence.run).find((agent) => agent.steps.some((step) => flag.evidence.includes(step.spanId)));
     if (!evidence.run || !owner || !diagnosis.tool) return settle('rejected', 'open', `Fix ${fix.id}: no agent run or tool name to learn a tool from.`);

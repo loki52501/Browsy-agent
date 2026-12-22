@@ -7,10 +7,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { learnRun, TOOL } from '../explore/learn/scripted.ts';
-import { findChrome } from '../src/browser/local.ts';
 import type { TraceDetailResponse, TracesResponse } from '../src/monitor/api.ts';
 
-const skip = findChrome() ? false : 'Chrome not found: install Google Chrome or set BROWSY_CHROME to run the service end to end';
+const skip = 'learned tools are off in the service until recipes replace them (Part 1)';
 
 test('a struggle on a site becomes a learned tool that the next task on that site uses', { skip, timeout: 240_000 }, async (t) => {
   const dataDir = mkdtempSync(join(tmpdir(), 'browsy-learn-'));

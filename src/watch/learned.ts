@@ -15,7 +15,7 @@ export interface LearnedTools {
   refresh(): Promise<string[]>;
 }
 
-export function learnedTools(deps: { library: FileToolLibrary; core: Tool[]; kindOf?: (host: string) => string | undefined }): LearnedTools {
+export function learnedTools(deps: { library: FileToolLibrary; core: Tool[]; kindOf?: (host: string) => string | undefined; loadCode?: boolean }): LearnedTools {
   const { library } = deps;
   const loaded = new Map<ToolVersionId, Tool>();
   let current: Tool[] = [];
@@ -34,6 +34,7 @@ export function learnedTools(deps: { library: FileToolLibrary; core: Tool[]; kin
     registry: () => createRegistry([...deps.core, ...current], { kindOf: deps.kindOf }),
     notes: (site) => library.notes().filter((note) => siteKey(note.site) === siteKey(site)).map((note) => note.text),
     async refresh() {
+      if (deps.loadCode === false) return [];
       // forSite applies the library's rules (on, not retired, newest version); asking it for each site a version names covers them all.
       const sites = new Set([''].concat(library.versions().flatMap((v) => (v.scope.kind === 'site' ? [v.scope.host] : []))));
       const usable = new Map((await Promise.all([...sites].map((site) => library.forSite(site)))).flatMap((found) => found.tools.map((v) => [v.id, v] as const)));
