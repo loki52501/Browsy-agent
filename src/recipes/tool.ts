@@ -1,6 +1,7 @@
 // use_recipe: the one tool through which an agent uses recipes. It is offered with the list of the
 // recipes for the sites the worker is on; the agent picks one by name and gives its inputs, and the
 // replayer does the steps. Every use is scored in the library.
+import type { Telemetry } from '../monitor/Telemetry.ts';
 import type { Recipe, Tool, ToolResult } from '../contracts.ts';
 import { createReplayer } from './replay.ts';
 
@@ -10,10 +11,10 @@ const line = (recipe: Recipe): string =>
   `- ${recipe.name}(${recipe.inputs.map((i) => `${i.name}${i.required ? '' : '?'}`).join(', ')}): ${recipe.description} Saves: ${recipe.problem}${recipe.inputs.length > 0 ? ` Inputs: ${recipe.inputs.map((i) => `${i.name}, ${i.description}`).join('; ')}.` : ''}`;
 
 /** The tool for these recipes, or undefined when there are none. */
-export function useRecipeTool(recipes: Recipe[], deps: { record: (id: Recipe['id'], passed: boolean) => Promise<void>; replayer?: ReturnType<typeof createReplayer> }): Tool | undefined {
+export function useRecipeTool(recipes: Recipe[], deps: { record: (id: Recipe['id'], passed: boolean) => Promise<void>; replayer?: ReturnType<typeof createReplayer>; telemetry?: Telemetry }): Tool | undefined {
   if (recipes.length === 0) return undefined;
   const byName = new Map(recipes.map((recipe) => [recipe.name, recipe]));
-  const replayer = deps.replayer ?? createReplayer();
+  const replayer = deps.replayer ?? createReplayer(deps.telemetry ? { telemetry: deps.telemetry } : {});
   const problem = (args: Record<string, unknown>): string | undefined => {
     const recipe = typeof args.name === 'string' ? byName.get(args.name) : undefined;
     if (!recipe) return `name must be one of: ${[...byName.keys()].join(', ')}.`;

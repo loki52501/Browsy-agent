@@ -129,7 +129,11 @@ const traces = shape<TracesResponse>({
   groups: optional(list(shape<NonNullable<TracesResponse["groups"]>[number]>({ key: text, requests: number, answer: latency, costPerRequest: number, doneRate: number }))),
 });
 
-const traceDetail = shape<TraceDetailResponse>({ summary, spans: list(span), live: flag });
+const LINK_WHATS = ["asked for", "result read by", "saved page read by", "answer to", "answer sent", "request"] as const;
+const link = shape<TraceDetailResponse["links"][number]>({ from: text, to: text, what: oneOf(LINK_WHATS) });
+/** An older service sends no links: none, rather than a broken screen. */
+const links: Parser<TraceDetailResponse["links"]> = (v, at) => (v === undefined ? [] : list(link)(v, at));
+const traceDetail = shape<TraceDetailResponse>({ summary, spans: list(span), live: flag, links });
 
 const spanDetail = shape<SpanDetailResponse>({ span, payload: orNull(payload) });
 

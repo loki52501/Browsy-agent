@@ -352,3 +352,8 @@ hr.rule { border: 0; border-top: 1px solid var(--rule-soft); margin: 12px 0; }
 .lane-bar:focus-visible { outline: 2px solid var(--ink); }
 .tl-bar[data-open] { background-image: repeating-linear-gradient(90deg, transparent 0 6px, color-mix(in srgb, var(--sheet) 45%, transparent) 6px 9px); }
 .lane-now { position: absolute; top: 2px; bottom: 2px; width: 2px; background: var(--brick); opacity: 0.7; }
+
+.flow ul { margin: 0 0 6px; padding-left: 16px; }
+.flow li { margin: 2px 0; }
+.linkish { border: 0; background: none; padding: 0; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; font: inherit; }
+.linkish:hover { color: var(--brick); }

@@ -3,6 +3,7 @@
 // default the last 24 hours); lists page with ?cursor=&limit=. The shapes are in ../api.ts. This shell
 // parses the query, reads the store and hands the rows to the pure functions in ../aggregate.ts.
 // Ported from CATScan's Express router to node:http, Browsy having no dependencies.
+import { linksOf } from '../links.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import * as agg from '../aggregate.ts';
 import type {
@@ -207,7 +208,7 @@ export function createMonitorApi(deps: MonitorApiDeps): MonitorApi {
     if (spans.length === 0) throw new NotFound('no such trace');
     const rootOpen = spans.some((s) => s.parentSpanId === null && s.attrs.open === true);
     const summary = (await store.getSummary(traceId)) ?? { ...summarize({ traceId, spans, task: deps.taskOf?.(traceId) ?? null, now: now() }), ...(rootOpen ? { status: 'running', endedAt: null } : {}) };
-    return { summary, spans, live: hub.isOpen(traceId) || rootOpen };
+    return { summary, spans, live: hub.isOpen(traceId) || rootOpen, links: linksOf(spans) };
   });
 
   get('/spans/:id', async (_q, [spanId = '']): Promise<SpanDetailResponse> => {

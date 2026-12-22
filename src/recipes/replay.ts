@@ -2,6 +2,7 @@
 // name, acts through the core browser tools (so their stops for paying and passwords apply), and
 // looks at the page. A step that does not fit ends the replay and names itself, so the agent can
 // carry on by hand from where it stopped. The browser is fenced to the recipe's site throughout.
+import type { Telemetry } from '../monitor/Telemetry.ts';
 import type { Action, Observation, PageElement, Recipe, Replayer, Step, StepTarget, StepValue, Tool, ToolContext, ToolResult } from '../contracts.ts';
 import type { Found, PageResult, Touch } from '../browser/page.ts';
 import { siteOf } from '../monitor/model.ts';
@@ -17,6 +18,8 @@ export type ReplayerOptions = {
   pollMs?: number;
   /** Told how long each step took, from its start to the page check after it. */
   onStep?: (step: number, ms: number) => void;
+  /** Each replayed step is a span under the use_recipe call: what it was, and how it ended. */
+  telemetry?: Telemetry;
 };
 
 /** Thrown inside a replay when a step does not fit; caught once and turned into the stop. */
@@ -262,13 +265,28 @@ export function createReplayer(opts: ReplayerOptions = {}): Replayer {
       try {
         for (const [index, step] of recipe.steps.entries()) {
           const began = Date.now();
-          try {
-            skipped &&= step.kind === 'wait_for';
-            await run(step, recipe.steps[index - 1], index);
-          } catch (err) {
-            if (!(err instanceof Misfit)) throw err;
-            throw new Misfit(`Step ${index + 1} of ${recipe.steps.length} (${describeStep(step)}) does not fit: ${err.message}.`);
-          }
+          const once = async (): Promise<void> => {
+            try {
+              skipped &&= step.kind === 'wait_for';
+              await run(step, recipe.steps[index - 1], index);
+            } catch (err) {
+              if (!(err instanceof Misfit)) throw err;
+              throw new Misfit(`Step ${index + 1} of ${recipe.steps.length} (${describeStep(step)}) does not fit: ${err.message}.`);
+            }
+          };
+          if (!opts.telemetry) await once();
+          else
+            await opts.telemetry.span({ kind: 'engine', name: `recipe step ${index + 1}`, attrs: { recipe: recipe.id, step: index + 1, of: recipe.steps.length, does: describeStep(step), ...(ctx.browser?.sessionId ? { where: `notte:${ctx.browser.sessionId}` } : {}) } }, async (span) => {
+              span.payload({ input: step });
+              try {
+                await once();
+                span.payload({ input: step, output: { ok: true, skipped: step.kind === 'click' && step.optional === true && skipped } });
+              } catch (err) {
+                span.status('error', err instanceof Error ? err.message : String(err));
+                span.payload({ input: step, output: { ok: false, stop: err instanceof Error ? err.message : String(err) } });
+                throw err;
+              }
+            });
           done = index + 1;
           const page = (seen = await browser.observe());
           if (!onSite(siteOf(page.url), site)) throw new Misfit(`Step ${index + 1} of ${recipe.steps.length} (${describeStep(step)}) left ${site} for ${page.url}.`);

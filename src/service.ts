@@ -99,7 +99,7 @@ export async function startService(env: Record<string, string | undefined>, log:
     : undefined;
   await computers?.tidy().catch((error: unknown) => log(`Could not tidy the agents' computers: ${error instanceof Error ? error.message : String(error)}`));
   const tools = createRegistry(coreTools({ filesDir, computer: computers !== undefined, telemetry: monitor.telemetry }), {
-    recipeTool: (sites) => useRecipeTool(sites.flatMap((site) => library.recipesFor(site)), { record: (id, passed) => library.record(id, passed) }),
+    recipeTool: (sites) => useRecipeTool(sites.flatMap((site) => library.recipesFor(site)), { record: (id, passed) => library.record(id, passed), telemetry: monitor.telemetry }),
   });
   const siteNotes = (site: string): string[] => library.notes().filter((note) => siteKey(note.site) === siteKey(site)).map((note) => note.text);
   const users = new Map<number, UserStore>();

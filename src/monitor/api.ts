@@ -2,6 +2,7 @@
 // them as types and cannot drift from the server. Every list endpoint takes ?from=&to= (epoch ms,
 // default the last 24 hours) and pages with ?cursor=&limit=. Ported from CATScan; Browsy-specific
 // changes: no scripts, gate, approvals, screenshots or settings endpoints; agents and anomalies instead.
+import type { SpanLink } from './links.ts';
 import type { AgentRole, LayerTimes, SpanPayload, SpanRecord, SpanTokens, TraceSummary } from './model.ts';
 
 export type { LayerTimes, SpanPayload, SpanRecord, SpanTokens, TraceSummary };
@@ -108,10 +109,14 @@ export type TracesResponse = Page<TraceSummary> & {
 };
 
 /** GET /monitor/api/traces/:id */
+export type { SpanLink, LinkWhat } from './links.ts';
+
 export interface TraceDetailResponse {
   summary: TraceSummary;
   spans: SpanRecord[]; // sorted by startedAt; tree via parentSpanId
   live: boolean; // still running: more spans arrive on /monitor/api/live
+  /** What went where: which span's output came into which (src/monitor/links.ts). */
+  links: SpanLink[];
 }
 
 /** GET /monitor/api/spans/:id: the span and its payload (prompt and reply, or action and result). */

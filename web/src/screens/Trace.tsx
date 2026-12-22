@@ -4,7 +4,7 @@ import { agentRoleOf, anomalyOf, promptOf, type Anomaly } from "../api/parse.ts"
 import type { SpanDetailResponse, SpanRecord, TraceDetailResponse } from "../api/types.ts";
 import { CatsStrip } from "../components/CatsStrip.tsx";
 import { JsonView } from "../components/Code.tsx";
-import { Lanes } from "../components/Lanes.tsx";
+import { Lanes, laneOf, serviceLane, type Lane } from "../components/Lanes.tsx";
 import { ErrorState, ExportMenu, Loaded, Loading, Metrics, Sheet, Status, Tabs, Tag } from "../components/ui.tsx";
 import { agentRows } from "../lib/agents.ts";
 import { LAYERS, ROLES } from "../lib/domain.ts";
@@ -50,7 +50,7 @@ function label(s: SpanRecord): string {
   if (s.kind === "channel.out") return `out: ${s.name}`;
   if (s.kind === "anomaly") return `anomaly: ${s.name}`;
   if (s.kind === "wait") return `waiting for you: ${s.name.replace(/_/g, " ")}`;
-  if (s.kind === "engine") return `browser ${s.name}`;
+  if (s.kind === "engine") return s.name.startsWith("computer ") || s.name.startsWith("recipe ") ? s.name : `browser ${s.name}`;
   return s.name;
 }
 
@@ -270,7 +270,7 @@ function TraceView({ d, selected }: { d: TraceDetailResponse; selected: string |
             })}
           </div>
         </Sheet>
-        <SpanPanel span={selectedSpan} t0={t.startedAt} />
+        <SpanPanel span={selectedSpan} t0={t.startedAt} spans={d.spans} links={d.links} />
       </div>
     </div>
   );
@@ -340,7 +340,9 @@ function AgentTable({ spans, selected }: { spans: SpanRecord[]; selected: string
 
 type TabId = "summary" | "prompt" | "reply" | "io" | "anomaly";
 
-function SpanPanel({ span, t0 }: { span: SpanRecord | null; t0: number }) {
+type Flow = { spans: SpanRecord[]; links: TraceDetailResponse["links"] };
+
+function SpanPanel({ span, t0, spans, links }: { span: SpanRecord | null; t0: number } & Flow) {
   if (!span)
     return (
       <Sheet title="Selected span" className="side-panel">
@@ -350,10 +352,36 @@ function SpanPanel({ span, t0 }: { span: SpanRecord | null; t0: number }) {
         </div>
       </Sheet>
     );
-  return <SpanDetail key={span.spanId} span={span} t0={t0} />;
+  return <SpanDetail key={span.spanId} span={span} t0={t0} spans={spans} links={links} />;
 }
 
-function SpanDetail({ span, t0 }: { span: SpanRecord; t0: number }) {
+/** What came into the span and from which span, and what went out to which: each a click away, to follow one piece of data across machines. */
+function FlowView({ span, spans, links }: { span: SpanRecord } & Flow) {
+  const byId = useMemo(() => new Map(spans.map((s) => [s.spanId, s])), [spans]);
+  const service = useMemo(() => serviceLane(spans), [spans]);
+  const came = links.filter((l) => l.to === span.spanId);
+  const went = links.filter((l) => l.from === span.spanId);
+  const row = (other: SpanRecord | undefined, what: string, dir: "in" | "out", key: string) =>
+    other ? (
+      <li key={key}>
+        <span className="muted">{dir === "in" ? `from (${what}):` : `${what}:`}</span>{" "}
+        <button type="button" className="linkish mono" onClick={() => select(other)}>
+          {label(other)}
+        </button>{" "}
+        <span className="muted">on {laneOf(other, service).label}</span>
+      </li>
+    ) : null;
+  return (
+    <div className="flow">
+      <h3 className="io-head">Came in</h3>
+      {came.length ? <ul>{came.map((l, i) => row(byId.get(l.from), l.what, "in", `in-${i}`))}</ul> : <p className="muted">Nothing linked: it started from its parent span.</p>}
+      <h3 className="io-head">Went out</h3>
+      {went.length ? <ul>{went.map((l, i) => row(byId.get(l.to), l.what, "out", `out-${i}`))}</ul> : <p className="muted">Nothing linked.</p>}
+    </div>
+  );
+}
+
+function SpanDetail({ span, t0, spans, links }: { span: SpanRecord; t0: number } & Flow) {
   const load = useLoad(() => api.span(span.spanId), [span.spanId]);
   const anomaly = anomalyOf(span);
   const isLlm = span.kind === "llm";
@@ -383,7 +411,11 @@ function SpanDetail({ span, t0 }: { span: SpanRecord; t0: number }) {
       <Tabs value={active} tabs={tabs} onChange={setTab} />
       <div className="sheet-body">
         {active === "summary" ? (
-          <Summary span={span} t0={t0} />
+          <>
+            <Summary span={span} t0={t0} where={laneOf(span, serviceLane(spans))} />
+            <hr className="rule" />
+            <FlowView span={span} spans={spans} links={links} />
+          </>
         ) : active === "anomaly" && anomaly ? (
           <AnomalyView anomaly={anomaly} />
         ) : load.error ? (
@@ -408,11 +440,11 @@ function PayloadBody({ tab, d }: { tab: TabId; d: SpanDetailResponse }) {
       <h3 className="io-head">
         Input <span className="mono muted">{bytes(io.inputBytes)}</span>
       </h3>
-      <JsonView value={io.input} label="Input" />
+      <TextOrJson value={io.input} label="Input" />
       <h3 className="io-head">
         Result <span className="mono muted">{bytes(io.outputBytes)}</span>
       </h3>
-      <JsonView value={io.output} label="Result" />
+      <TextOrJson value={io.output} label="Result" />
     </>
   );
 }
@@ -477,10 +509,11 @@ function Prompt({ value, size }: { value: unknown; size: number }) {
   );
 }
 
-function Summary({ span, t0 }: { span: SpanRecord; t0: number }) {
+function Summary({ span, t0, where }: { span: SpanRecord; t0: number; where: Lane }) {
   const role = agentRoleOf(span);
   const rows: Array<[string, ReactNode]> = [
     ["Kind", <span className="mono">{span.kind}</span>],
+    ["Ran on", <span>{where.label} <span className="muted">({where.sub})</span></span>],
     ["Layer", LAYERS[span.layer].label],
     ["Agent", span.agent],
     ...(role ? ([["Role", <span title={ROLES[role].does}>{ROLES[role].label}</span>]] as Array<[string, ReactNode]>) : []),
@@ -513,6 +546,25 @@ function Summary({ span, t0 }: { span: SpanRecord; t0: number }) {
           <JsonView value={attrs} label="Attributes" />
         </>
       ) : null}
+    </>
+  );
+}
+
+/** A script, a page report or a script's output reads as text, whole; anything else as JSON. */
+function TextOrJson({ value, label }: { value: unknown; label: string }) {
+  const v = value as Record<string, unknown> | null;
+  const texts = v && typeof v === "object" ? (["script", "output", "stdout", "stderr", "text"] as const).filter((k) => typeof v[k] === "string" && (v[k] as string).length > 0) : [];
+  if (texts.length === 0) return <JsonView value={value} label={label} />;
+  const rest = Object.fromEntries(Object.entries(v!).filter(([k]) => !texts.includes(k as (typeof texts)[number])));
+  return (
+    <>
+      {texts.map((k) => (
+        <div key={k}>
+          <div className="muted mono" style={{ fontSize: 11, margin: "4px 0 2px" }}>{k}</div>
+          <pre className="json" aria-label={`${label} ${k}`}>{v![k] as string}</pre>
+        </div>
+      ))}
+      {Object.keys(rest).length ? <JsonView value={rest} label={label} /> : null}
     </>
   );
 }

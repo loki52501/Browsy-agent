@@ -114,7 +114,7 @@ export async function runCrew(name: string, request: string, opts: { notes?: str
   const crew = createCrew({
     // With a recipe library, a worker on a site is offered use_recipe listing that site's recipes, as in the service.
     tools: createRegistry(coreTools({ filesDir: join(OUT, 'files'), computer: opts.computer !== undefined, telemetry: monitor.telemetry }), {
-      ...(opts.recipes ? { recipeTool: (sites: string[]) => useRecipeTool(sites.flatMap((site) => opts.recipes!.recipesFor(site)), { record: (id, passed) => opts.recipes!.record(id, passed) }) } : {}),
+      ...(opts.recipes ? { recipeTool: (sites: string[]) => useRecipeTool(sites.flatMap((site) => opts.recipes!.recipesFor(site)), { record: (id, passed) => opts.recipes!.record(id, passed), telemetry: monitor.telemetry }) } : {}),
     }),
     model: chat,
     telemetry: monitor.telemetry,

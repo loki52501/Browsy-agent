@@ -40,7 +40,7 @@ export function traceRouter<R extends Pick<ModelRouter, 'complete'>>(router: R, 
         span.payload({ input: { messages: req.messages }, shared });
         const reply = await router.complete(choice, req);
         span.update({ tokens: tokensOf(reply.usage) });
-        span.set({ stop: reply.stop, calls: reply.calls.length });
+        span.set({ stop: reply.stop, calls: reply.calls.length, toolCalls: reply.calls.map((c) => c.id) });
         span.payload({ input: { messages: req.messages }, output: { text: reply.text, calls: reply.calls }, shared });
         return reply;
       });
@@ -73,7 +73,9 @@ export function traceModel(model: Model, telemetry: Telemetry, providerId: strin
         span.payload({ input: { items: req.items }, shared });
         const reply = await model.complete(req);
         span.update({ tokens: tokensOf(reply.usage) });
-        span.set({ stop: reply.stop, calls: reply.items.filter((item) => item.kind === 'tool_call').length });
+        // The ids of the tool calls it asked for: each tool span carries its call id, so CATScan links them.
+        const asked = reply.items.flatMap((item) => (item.kind === 'tool_call' ? [item.id] : []));
+        span.set({ stop: reply.stop, calls: asked.length, toolCalls: asked });
         span.payload({ input: { items: req.items }, output: { items: reply.items }, shared });
         return reply;
       }),
