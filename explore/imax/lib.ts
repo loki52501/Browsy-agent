@@ -17,7 +17,10 @@ import { OPENAI_PRICE_TABLE } from '../../src/models/prices.ts';
 import { createRouter, endpointOf, endpointsFromEnv } from '../../src/models/router.ts';
 import { createMonitor } from '../../src/monitor/index.ts';
 import type { SpanRecord, TraceSummary } from '../../src/monitor/model.ts';
-import { coreRegistry } from '../../src/tools/index.ts';
+import type { openRecipeLibrary } from '../../src/recipes/library.ts';
+import { useRecipeTool } from '../../src/recipes/tool.ts';
+import { coreTools } from '../../src/tools/index.ts';
+import { createRegistry } from '../../src/tools/registry.ts';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 export const env = process.env;
@@ -94,9 +97,9 @@ async function agentRows(traceId: string): Promise<AgentRow[]> {
 
 /**
  * Gives `request` to a fresh crew and follows it to its answer, as one trace. `notes` goes into every
- * agent's instructions. Stops the monitor when the run is over, so call it once per process.
+ * agent's instructions; `recipes` offers workers use_recipe from that library. Stops the monitor when the run is over, so call it once per process.
  */
-export async function runCrew(name: string, request: string, opts: { notes?: string; checked?: boolean } = {}): Promise<CrewRun> {
+export async function runCrew(name: string, request: string, opts: { notes?: string; checked?: boolean; recipes?: ReturnType<typeof openRecipeLibrary> } = {}): Promise<CrewRun> {
   const router = monitor.router(createRouter([parts.endpoint()]));
   const chat = new ChatModel({ endpoint: endpointOf(router, parts.endpoint().name), model: model.model });
   const browsers: string[] = [];
@@ -108,7 +111,10 @@ export async function runCrew(name: string, request: string, opts: { notes?: str
     { proxies: false },
   );
   const crew = createCrew({
-    tools: coreRegistry({ filesDir: join(OUT, 'files') }),
+    // With a recipe library, a worker on a site is offered use_recipe listing that site's recipes, as in the service.
+    tools: createRegistry(coreTools({ filesDir: join(OUT, 'files') }), {
+      ...(opts.recipes ? { recipeTool: (sites: string[]) => useRecipeTool(sites.flatMap((site) => opts.recipes!.recipesFor(site)), { record: (id, passed) => opts.recipes!.record(id, passed) }) } : {}),
+    }),
     model: chat,
     telemetry: monitor.telemetry,
     ...(opts.checked ? { outcome: createOutcome({ rubric: DEFAULT_RUBRIC, model: chat }) } : {}),
