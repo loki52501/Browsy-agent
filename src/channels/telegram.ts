@@ -40,6 +40,11 @@ class TelegramRefused extends Error {
   }
 }
 
+export type TelegramChannel = Channel & {
+  /** Deletes a message of the chat (Bot API deleteMessage). Rejects when Telegram refuses. */
+  deleteMessage(chatId: number, messageId: number): Promise<void>;
+};
+
 export function createTelegramChannel(opts: {
   token: string;
   baseUrl?: string;
@@ -48,7 +53,7 @@ export function createTelegramChannel(opts: {
   pollTimeoutSeconds?: number;
   /** Where files the person sends are saved, one folder per chat. Absent: files are not received. */
   filesDir?: string;
-}): Channel {
+}): TelegramChannel {
   const base = (opts.baseUrl ?? 'https://api.telegram.org').replace(/\/+$/, '');
   const pollTimeout = opts.pollTimeoutSeconds ?? 30;
   const allowed = opts.allowed;
@@ -86,7 +91,11 @@ export function createTelegramChannel(opts: {
     return { name, mime: attachment.mime, bytes: content.length, path };
   }
 
-  const channel: Channel = {
+  const channel: TelegramChannel = {
+    async deleteMessage(chatId, messageId) {
+      await call('deleteMessage', { chat_id: chatId, message_id: messageId }, AbortSignal.timeout(30_000));
+    },
+
     async run(onInbound, signal) {
       let offset: number | undefined;
       let failures = 0;

@@ -1,6 +1,6 @@
 // The browser's full set of actions: a superset of the slice-1 Action union, carried by the same
 // act() so every command is one engine span and passes through anything that wraps a session.
-import type { Action, BrowserProvider, BrowserSession, Observation, Target } from '../contracts.ts';
+import type { Action, BrowserProvider, BrowserSession, Observation, OpenOptions, Target } from '../contracts.ts';
 import type { Found, Popup, Touch } from './inpage.ts';
 import type { Point } from './pointer.ts';
 
@@ -74,5 +74,5 @@ export interface PageSession extends BrowserSession {
 
 /** A provider whose sessions take the full set of actions. */
 export interface PageProvider extends BrowserProvider {
-  open(signal?: AbortSignal, opts?: { label?: string }): Promise<PageSession>;
+  open(signal?: AbortSignal, opts?: OpenOptions): Promise<PageSession>;
 }

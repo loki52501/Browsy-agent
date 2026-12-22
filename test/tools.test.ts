@@ -731,5 +731,5 @@ test('the instructions ask for missing form details once, as fields to fill in, 
   const members = (crew as unknown as { setup: { deps: { members: { spec: { name: string; instructions: string } }[] } } }).setup.deps.members;
   const worker = members.find((m) => m.spec.name === 'worker')!.spec.instructions;
   assert.match(worker, /ask for them once with ask_user: only the required fields, all in one message, each on its own line as "Field: "/);
-  assert.match(worker, /Never guess or invent such details\. Card details go through pay and passwords through hand_over/);
+  assert.match(worker, /Never guess or invent such details\. Card details go through pay and passwords through log_in \(hand_over when there is no log_in\)/);
 });

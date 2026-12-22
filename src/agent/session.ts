@@ -24,6 +24,7 @@ import type {
   Item,
   Level,
   Observation,
+  OpenOptions,
   Outcome,
   PendingAction,
   Session,
@@ -44,6 +45,7 @@ import type {
 import { browserWhere, siteOf } from '../monitor/model.ts';
 import { NOOP_TELEMETRY, type Telemetry } from '../monitor/Telemetry.ts';
 import { detect, effectOf, pageAnomaly, remedyFor, sigOf } from './detectors.ts';
+import { LOG_IN_TOOL } from '../tools/login.ts';
 import { TeamRefusal, type TeamContext, type TeamHost } from './team.ts';
 import type { PageRead, PageSession } from '../browser/page.ts';
 import { renderPage } from '../tools/render.ts';
@@ -400,11 +402,16 @@ export class BrowsySession implements Session, TeamHost {
     return () => clearInterval(keep);
   }
 
+  /** The pointer's label, and whose request it is, so a Notte browser carries that person's vault. */
+  private openOptions(): OpenOptions {
+    return { label: this.path.slice(this.path.lastIndexOf('/') + 1), ...(this.chatId === undefined ? {} : { chatId: this.chatId }) };
+  }
+
   /** A new browser in place of one that closed. */
   private async reopenBrowser(signal: AbortSignal): Promise<void> {
     await this.closeBrowser();
     if (!this.provider) return;
-    this.browser = await this.provider.open(signal, { label: this.path.slice(this.path.lastIndexOf('/') + 1) });
+    this.browser = await this.provider.open(signal, this.openOptions());
     this.page = await untilAborted(this.browser.observe(), signal);
   }
 
@@ -618,7 +625,7 @@ export class BrowsySession implements Session, TeamHost {
     const { signal } = turn.abort;
     signal.throwIfAborted();
     if (this.provider && !this.browser && this.setup.tools.some((tool) => tool.family === 'browser')) {
-      this.browser = await this.provider.open(signal, { label: this.path.slice(this.path.lastIndexOf('/') + 1) });
+      this.browser = await this.provider.open(signal, this.openOptions());
       this.page = await untilAborted(this.browser.observe(), signal);
     }
     for (let n = 1, tries = 1; ; n++) {
@@ -760,7 +767,7 @@ export class BrowsySession implements Session, TeamHost {
       turn.struck = true;
     } else if (recent.length === 0 && record.ok && PROGRESS.has(record.effect)) turn.strikes = 0;
     for (const anomaly of found) {
-      const remedy = remedyFor(anomaly);
+      const remedy = remedyFor(anomaly, { logIn: this.setup.tools.some((tool) => tool.name === LOG_IN_TOOL) });
       const at = this.now();
       turn.raised.push({ i: record.i, anomaly });
       this.telemetry.record({ kind: 'anomaly', name: anomaly.type, startedAt: at, endedAt: at, site: siteOf(this.page?.url), attrs: { severity: anomaly.severity, remedy: remedy.kind, step: record.i, evidence: anomaly.evidence } });

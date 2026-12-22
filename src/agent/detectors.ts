@@ -164,6 +164,10 @@ const BLOCKED: Record<string, Remedy> = {
   },
   error_page: { kind: 'course_correct', message: 'The page shows an error. Go back, check the address, or try another route.' },
 };
+const LOG_IN_REMEDY: Remedy = {
+  kind: 'course_correct',
+  message: "The page asks to sign in. Call log_in with the refs of the login form's fields and its button: it logs in with the person's own login from their vault, and asks them for it when the vault has none for this site.",
+};
 
 const REMEDIES: Record<AnomalyType, (evidence: Record<string, unknown>) => Remedy> = {
   loop: (e) => ({
@@ -200,6 +204,8 @@ const REMEDIES: Record<AnomalyType, (evidence: Record<string, unknown>) => Remed
     },
 };
 
-export function remedyFor(anomaly: Pick<Anomaly, 'type' | 'evidence'>): Remedy {
+/** With `logIn`, the agent has log_in, so a sign-in page is its to get past from the person's vault. */
+export function remedyFor(anomaly: Pick<Anomaly, 'type' | 'evidence'>, opts: { logIn?: boolean } = {}): Remedy {
+  if (opts.logIn && anomaly.type === 'blocked' && anomaly.evidence.kind === 'login_wall') return LOG_IN_REMEDY;
   return REMEDIES[anomaly.type](anomaly.evidence);
 }

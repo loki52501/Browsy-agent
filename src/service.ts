@@ -6,6 +6,8 @@ import { chatRecord, pastTasksTool, personRecord } from './memory/chatRecord.ts'
 import { progressTool } from './tools/progress.ts';
 import { localChrome } from './browser/local.ts';
 import { notteBrowser } from './browser/notte.ts';
+import { notteVaults } from './browser/notteVault.ts';
+import { loginDesk } from './channels/loginReply.ts';
 import { askName } from './channels/nameQuestion.ts';
 import { createTelegramChannel } from './channels/telegram.ts';
 import { readConfig } from './config.ts';
@@ -79,6 +81,17 @@ export async function startService(env: Record<string, string | undefined>, log:
     env,
   });
 
+  // Each person's logins: a Notte vault per chat, whose ids are kept in vaults.json beside the prices.
+  const notteBase = env.BROWSY_NOTTE_BASE_URL?.trim() || undefined;
+  const vaults =
+    config.browser.kind === 'notte'
+      ? notteVaults({
+          apiKey: config.browser.apiKey,
+          ...(notteBase ? { baseUrl: notteBase } : {}),
+          file: env.BROWSY_VAULTS_FILE || (env.BROWSY_MODELS_FILE ? join(dirname(env.BROWSY_MODELS_FILE), 'vaults.json') : join(config.dataDir, 'vaults.json')),
+        })
+      : undefined;
+
   // Browsy's own stores go to Postgres when DATABASE_URL is set; files under the data folder otherwise.
   const databaseUrl = env.DATABASE_URL?.trim();
   const db = databaseUrl ? await openPostgres(databaseUrl) : undefined;
@@ -106,7 +119,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   // Every browser of every task (and of the repair runs) counts toward the browsers-at-once limit, read at each open.
   const browser = limitBrowsers(
     config.browser.kind === 'notte'
-      ? monitor.browser(notteBrowser({ apiKey: config.browser.apiKey, proxies: false, onSession: (sessionId) => monitor.telemetry.annotate({ sessionId }), replayDir: replayDirOf(env, config.dataDir), paymentMode: env.BROWSY_PAYMENT_MODE === 'live' ? 'live' : 'test' }), { proxies: false })
+      ? monitor.browser(notteBrowser({ apiKey: config.browser.apiKey, ...(notteBase ? { baseUrl: notteBase } : {}), vaultFor: vaults!.vaultFor, proxies: false, onSession: (sessionId) => monitor.telemetry.annotate({ sessionId }), replayDir: replayDirOf(env, config.dataDir), paymentMode: env.BROWSY_PAYMENT_MODE === 'live' ? 'live' : 'test' }), { proxies: false })
       : monitor.browser(localChrome({ headless: config.browser.headless }), { headless: config.browser.headless }),
     () => limits.current().browsersAtOnce,
   );
@@ -147,7 +160,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   await computers?.tidy().catch((error: unknown) => log(`Could not tidy the agents' computers: ${error instanceof Error ? error.message : String(error)}`));
   // web_search: Parallel Search when PARALLEL_API_KEY is set. The orchestrator on Claude uses Anthropic's own search.
   const parallelKey = env.PARALLEL_API_KEY?.trim();
-  const tools = createRegistry(coreTools({ filesDir, computer: computers !== undefined, telemetry: monitor.telemetry, payer: (chatId) => chatId !== undefined && chatId === roster.owner, ...(parallelKey ? { search: { apiKey: parallelKey } } : {}) }), {
+  const tools = createRegistry(coreTools({ filesDir, computer: computers !== undefined, telemetry: monitor.telemetry, payer: (chatId) => chatId !== undefined && chatId === roster.owner, ...(vaults ? { vaults } : {}), ...(parallelKey ? { search: { apiKey: parallelKey } } : {}) }), {
     recipeTool: (sites) => useRecipeTool(sites.flatMap((site) => library.recipesFor(site)), { record: (id, passed) => library.record(id, passed), telemetry: monitor.telemetry }),
   });
   const siteNotes = siteNotesFrom(() => library.notes());
@@ -322,7 +335,9 @@ export async function startService(env: Record<string, string | undefined>, log:
     await channel.send(message.channel, `Your chat id is ${chatId}. Put TELEGRAM_ALLOWED_CHAT_IDS=${chatId} in .env and restart Browsy. Until then I take no tasks.`);
   };
   const abort = new AbortController();
-  const listening = channel.run(monitor.inbound(paired ? handle : pairingReply, store), abort.signal);
+  // A reply holding a login is taken into the vault before CATScan's tap, the gateway or the log see it.
+  const logins = vaults ? loginDesk({ store, control: runner, vaults, send: (to, text) => channel.send(to, text), remove: (chatId, messageId) => untracedTelegram.deleteMessage(chatId, messageId) }) : (next: typeof handle) => next;
+  const listening = channel.run(logins(monitor.inbound(paired ? handle : pairingReply, store)), abort.signal);
 
   const chosen = store.state().models;
   log(`Browsy is running. Panel: ${panel.url}`);

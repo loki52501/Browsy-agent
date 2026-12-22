@@ -129,15 +129,27 @@ export interface BrowserSession {
   liveLink?(): Promise<string | null>;
   /** The provider's way to pay with a temporary card the person approves (Notte with Stripe Link). */
   readonly payments?: Payments;
+  /**
+   * Fills one field of a login from the session's vault (Notte's placeholders): the real value goes in
+   * inside the browser, and never passes through Browsy, the model or the log.
+   */
+  vaultFill?(field: VaultField, selector: string): Promise<{ ok: boolean; message: string }>;
   observe(): Promise<Observation>;
   act(action: Action): Promise<ActResult>;
   close(): Promise<void>;
 }
 
+export type OpenOptions = { label?: string; chatId?: number };
+/** The parts of a login a vault holds (Notte: an email or a username, a password, and a 2FA secret for its codes). */
+export type VaultField = 'username' | 'email' | 'password' | 'mfa';
+
 export interface BrowserProvider {
   readonly name: string;
-  /** `label` names the agent on its pointer in the page, so a watcher can tell whose browser it is. */
-  open(signal?: AbortSignal, opts?: { label?: string }): Promise<BrowserSession>;
+  /**
+   * `label` names the agent on its pointer in the page, so a watcher can tell whose browser it is.
+   * `chatId`: whose request this browser serves; a Notte browser then carries that person's vault.
+   */
+  open(signal?: AbortSignal, opts?: OpenOptions): Promise<BrowserSession>;
 }
 
 // ---------- supervisor ----------

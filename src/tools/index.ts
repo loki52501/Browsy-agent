@@ -6,6 +6,7 @@
 //             of these in one call)
 //   browser   captcha (Notte's solver, else the person with a live link)             worker
 //             pay (Stripe Link through Notte: the person approves, the vault fills)  worker
+//             log_in (the person's login from their Notte vault), with vaults        worker
 //   code      run_js (5 lines at most)                                               worker
 //   computer  save_page save_responses (browser family) run_script (code family),    worker
 //             with a computer
@@ -18,7 +19,9 @@
 import type { Tool, ToolRegistry } from '../contracts.ts';
 import { browserTools } from './browser.ts';
 import { captchaTools } from './captcha.ts';
+import { loginTools } from './login.ts';
 import { payTools } from './pay.ts';
+import type { Vaults } from '../browser/notteVault.ts';
 import { computerTools } from './computer.ts';
 import type { Telemetry } from '../monitor/Telemetry.ts';
 import type { BrowserToolOptions } from './browser.ts';
@@ -45,11 +48,13 @@ export type CoreToolOptions = BrowserToolOptions & {
   search?: { apiKey: string; baseUrl?: string };
   /** Whose requests may pay with the Link wallet (see tools/pay.ts). Absent: any. */
   payer?: (chatId: number | undefined) => boolean;
+  /** Each person's Notte vault, for log_in. Absent (no Notte): there is no log_in tool. */
+  vaults?: Vaults;
 };
 
 /** Every built-in tool. */
 export function coreTools(opts: CoreToolOptions): Tool[] {
-  return [...browserTools(opts), ...captchaTools({ telemetry: opts.telemetry }), ...payTools(opts.payer ? { payer: opts.payer } : {}), ...youTools(), ...readingTools(opts), ...(opts.computer ? computerTools({ telemetry: opts.telemetry }) : []), ...(opts.search ? [parallelSearchTool({ ...opts.search, telemetry: opts.telemetry })] : [])];
+  return [...browserTools(opts), ...captchaTools({ telemetry: opts.telemetry }), ...payTools(opts.payer ? { payer: opts.payer } : {}), ...(opts.vaults ? loginTools({ vaults: opts.vaults }) : []), ...youTools(), ...readingTools(opts), ...(opts.computer ? computerTools({ telemetry: opts.telemetry }) : []), ...(opts.search ? [parallelSearchTool({ ...opts.search, telemetry: opts.telemetry })] : [])];
 }
 
 /** A registry that starts with the built-in tools. */

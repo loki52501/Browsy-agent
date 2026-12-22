@@ -1,5 +1,5 @@
 // Notte cloud browsers over the REST API at https://api.notte.cc (docs: Sessions API, CDP and Playwright).
-import type { PaymentState, Payments } from '../contracts.ts';
+import type { OpenOptions, PaymentState, Payments, VaultField } from '../contracts.ts';
 import { saveReplay } from './replay.ts';
 import type { PageProvider } from './page.ts';
 import { cdpSession } from './session.ts';
@@ -13,8 +13,8 @@ const excerpt = (text: string, secret: string): string => {
 
 export type NotteSession = { sessionId: string; cdpUrl: string; viewerUrl?: string; stop(): Promise<void> };
 
-/** A fresh Notte browser with no profile and no vault: its CDP address, for this process or another machine. */
-export async function startNotteSession(opts: { apiKey: string; baseUrl?: string; proxies?: boolean; signal?: AbortSignal }): Promise<NotteSession> {
+/** A fresh Notte browser with no profile, and with `vaultId` that vault's logins: its CDP address, for this process or another machine. */
+export async function startNotteSession(opts: { apiKey: string; baseUrl?: string; proxies?: boolean; vaultId?: string; signal?: AbortSignal }): Promise<NotteSession> {
   const base = (opts.baseUrl ?? 'https://api.notte.cc').replace(/\/+$/, '');
   const auth = { authorization: `Bearer ${opts.apiKey}` };
   // Defaults are 3 idle minutes and 15 in all; a task that waits on the person needs longer.
@@ -22,7 +22,7 @@ export async function startNotteSession(opts: { apiKey: string; baseUrl?: string
     method: 'POST',
     headers: { ...auth, 'content-type': 'application/json' },
     // Proxies are on by default at Notte and billed per GB; they also slow every page. Off unless asked for.
-    body: JSON.stringify({ idle_timeout_minutes: 30, max_duration_minutes: 120, proxies: opts.proxies ?? false }),
+    body: JSON.stringify({ idle_timeout_minutes: 30, max_duration_minutes: 120, proxies: opts.proxies ?? false, ...(opts.vaultId ? { vault_id: opts.vaultId } : {}) }),
     signal: opts.signal,
   });
   if (!response.ok) {
@@ -56,11 +56,14 @@ export function notteBrowser(opts: {
   replayDir?: string;
   /** Stripe Link through Notte: test until the owner sets live (BROWSY_PAYMENT_MODE=live). */
   paymentMode?: 'test' | 'live';
+  /** The vault of the person a browser serves (notteVault.ts): logins put in it are found at fill time, even after the start. */
+  vaultFor?: (chatId: number) => Promise<string>;
 }): PageProvider {
   return {
     name: 'notte',
-    async open(signal?: AbortSignal, session?: { label?: string }) {
-      const started = await startNotteSession({ apiKey: opts.apiKey, baseUrl: opts.baseUrl, proxies: opts.proxies, signal });
+    async open(signal?: AbortSignal, session?: OpenOptions) {
+      const vaultId = session?.chatId !== undefined && opts.vaultFor ? await opts.vaultFor(session.chatId) : undefined;
+      const started = await startNotteSession({ apiKey: opts.apiKey, baseUrl: opts.baseUrl, proxies: opts.proxies, ...(vaultId ? { vaultId } : {}), signal });
       // The id is the only handle to the replay video, steps and files after the browser stops.
       opts.onSession?.(started.sessionId);
       // The viewer_url is an interactive capability (it can drive and close the browser): it is never kept,
@@ -116,6 +119,9 @@ export function notteSessionApi(opts: { apiKey: string; baseUrl?: string; sessio
           return last;
         },
         payments: nottePayments({ at, base, headers, mode: opts.paymentMode ?? 'test', apiKey: opts.apiKey }),
+        async vaultFill(field: VaultField, selector: string) {
+          return execute(at, headers, opts.apiKey, { type: 'fill', selector, value: LOGIN_PLACEHOLDER[field] });
+        },
         async liveLink() {
           // A fresh viewer link each time: it lasts about 15 minutes, and is never kept.
           const res = await fetch(at, { headers }).catch(() => null);
@@ -124,6 +130,20 @@ export function notteSessionApi(opts: { apiKey: string; baseUrl?: string; sessio
         },
       };
 }
+
+/** One of Notte's own actions on the page; ok when Notte says it ran. */
+async function execute(at: string, headers: Record<string, string>, apiKey: string, action: Record<string, unknown>): Promise<{ ok: boolean; message: string }> {
+  const res = await fetch(`${at}/page/execute`, { method: 'POST', headers, body: JSON.stringify(action) }).catch(() => null);
+  const body = (res ? await res.json().catch(() => null) : null) as { success?: unknown; action_executed?: unknown; message?: unknown; code?: unknown } | null;
+  const ok = body?.success === true && body.action_executed !== false;
+  return { ok, message: excerpt(String(body?.message ?? body?.code ?? (res ? res.status : 'unreachable')), apiKey) };
+}
+
+/**
+ * Notte's vault placeholders for a login (notte_core/credentials, docs/explore/notte.md section 6): a fill
+ * whose value is exactly one gets the vault's value for the page's site, inside the browser.
+ */
+const LOGIN_PLACEHOLDER: Record<VaultField, string> = { email: 'user@example.org', username: 'cooljohnny1567', password: 'mycoolpassword', mfa: '999779' };
 
 /** Notte's vault placeholders for a card (notte_core/credentials): a fill whose value is exactly one gets the stored card value in the browser. */
 const CARD_PLACEHOLDER = { number: '4242 4242 4242 4242', holder: 'John Doe', expiry: '[CardExpirationPlaceholder]', cvv: '[CardCVVPlaceholder]' } as const;
@@ -155,15 +175,6 @@ function nottePayments(o: { at: string; base: string; headers: Record<string, st
         }),
       ),
     get: async (id) => stateOf(await call(`${o.base}/payments/${encodeURIComponent(id)}`)),
-    async fillCard(field) {
-      const res = await fetch(`${o.at}/page/execute`, {
-        method: 'POST',
-        headers: o.headers,
-        body: JSON.stringify({ type: 'fill', selector: `input[autocomplete="${CARD_AUTOCOMPLETE[field]}"]`, value: CARD_PLACEHOLDER[field] }),
-      }).catch(() => null);
-      const body = (res ? await res.json().catch(() => null) : null) as { success?: unknown; action_executed?: unknown; message?: unknown; code?: unknown } | null;
-      const ok = body?.success === true && body.action_executed !== false;
-      return { ok, message: excerpt(String(body?.message ?? body?.code ?? (res ? res.status : 'unreachable')), o.apiKey) };
-    },
+    fillCard: (field) => execute(o.at, o.headers, o.apiKey, { type: 'fill', selector: `input[autocomplete="${CARD_AUTOCOMPLETE[field]}"]`, value: CARD_PLACEHOLDER[field] }),
   };
 }
