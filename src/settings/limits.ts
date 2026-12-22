@@ -7,6 +7,8 @@ import { dirname } from 'node:path';
 export interface Limits {
   tasksAtOnce: number;
   browsersAtOnce: number;
+  /** Notte's residential proxies for new browsers: on or off from the Settings screen (BROWSY_NOTTE_PROXIES=on is the default). */
+  notteProxies: boolean;
 }
 
 export interface LimitBook {
@@ -37,6 +39,7 @@ export function openLimitBook(opts: { file: string; env: Record<string, string |
   const defaults: Limits = {
     tasksAtOnce: fromEnv(opts.env.BROWSY_TASKS_AT_ONCE, 3, 'BROWSY_TASKS_AT_ONCE'),
     browsersAtOnce: fromEnv(opts.env.BROWSY_BROWSERS_AT_ONCE, 6, 'BROWSY_BROWSERS_AT_ONCE'),
+    notteProxies: opts.env.BROWSY_NOTTE_PROXIES === 'on',
   };
   let saved: Partial<Limits> = existsSync(opts.file) ? readFile(opts.file) : {};
   const current = (): Limits => ({ ...defaults, ...saved });
@@ -65,5 +68,7 @@ function readFile(file: string): Partial<Limits> {
     if (typeof n === 'string') throw new Error(`${file}, "${key}": ${n}`);
     out[key] = n;
   }
+  const proxies = (parsed as Record<string, unknown>).notteProxies;
+  if (typeof proxies === 'boolean') out.notteProxies = proxies;
   return out;
 }

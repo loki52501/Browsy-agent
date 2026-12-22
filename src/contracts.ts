@@ -295,6 +295,8 @@ export interface Judge {
   nameTask(request: string): Promise<string>;
   /** The separate tasks one message asks for, each worded to stand alone. One entry when it asks for one thing. */
   splitTasks(text: string): Promise<string[]>;
+  /** A short chat reply when the message is small talk that needs no task (a greeting, thanks, how are you); undefined when it asks for something to be done or looked up. */
+  converse?(text: string, about?: { name?: string }): Promise<string | undefined>;
 }
 
 // ---------- running tasks ----------

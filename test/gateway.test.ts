@@ -51,9 +51,11 @@ function fakeControl() {
 }
 
 /** `tasks` exist before the gateway starts, as if created in an earlier run. */
-function setup(opts: { thread?: number; failSends?: number; judge?: Judge; tasks?: [string, string][] } = {}) {
+function setup(opts: { thread?: number; failSends?: number; judge?: Judge; tasks?: [string, string][]; noBrowser?: boolean } = {}) {
   const store = openStore({ defaults: DEFAULTS });
   for (const [id, title] of opts.tasks ?? []) addTask(store, id, title);
+  // Each new task opens a browser at once, as browser work does, so it is announced as a task.
+  if (!opts.noBrowser) store.subscribe((e) => void (e.type === 'task.created' && queueMicrotask(() => store.append({ type: 'browser.opened', taskId: e.taskId, provider: 'test' }))));
   const { channel, sent } = fakeChannel(opts);
   const { control, calls } = fakeControl();
   let n = 0;
@@ -107,7 +109,7 @@ test('a first message starts a task, opens its thread and acknowledges it by nam
 
   await until(() => store.state().sent.size === 1, 'the acknowledgment');
   const [ack] = sent;
-  assert.ok(ack?.text.startsWith('New task.'), `one open task: no title line: ${ack?.text}`);
+  assert.ok(ack?.text.startsWith('New task:'), `one open task: no title line: ${ack?.text}`);
   assert.equal(ack?.replyTo, msg.messageId);
   assert.equal(store.state().sent.get(`${CHAT}:${ack?.messageId}`), 't1');
 });
@@ -230,8 +232,8 @@ test('/stop@botname as a reply stops the task that message was about', async () 
   const { store, gateway, sent, calls } = setup({ tasks: [['laptop', 'Cheapest laptop']] });
   await gateway.handle(says('find a flight to Rome'));
   await gateway.handle(says('2'));
-  await until(() => sent.some((s) => s.text.includes('New task.')), 'the acknowledgment');
-  const ack = sent.find((s) => s.text.includes('New task.'));
+  await until(() => sent.some((s) => s.text.includes('New task:')), 'the acknowledgment');
+  const ack = sent.find((s) => s.text.includes('New task:'));
   await gateway.handle(says('/stop@browsy_bot', { replyTo: ack?.messageId }));
   assert.deepEqual(calls.stop, ['t1']);
 });
@@ -333,4 +335,39 @@ test('a title starts a message only where it tells two open tasks apart', async 
   await until(() => sent.some((s) => s.text.includes('Which size?')), 'the question');
   void gateway;
   assert.equal(sent.at(-1)?.text, 'Cheapest laptop\nWhich size?\n(Reply to this message to answer.)');
+});
+
+test('small talk is answered in chat as a chatbot: no task, no "New task" message; a request still starts a task', async () => {
+  const judge: Judge = {
+    whichTask: async () => ({ confidence: 0 }),
+    nameTask: async () => 'Laptop',
+    splitTasks: async (t) => [t],
+    converse: async (text) => (/^(hi|whats ?up|thanks)/i.test(text) ? 'Hi! All good here. What can I do for you?' : undefined),
+  };
+  const { store, gateway, sent, calls } = setup({ judge });
+  await gateway.handle(says('hi'));
+  assert.deepEqual(sent.map((s) => s.text), ['Hi! All good here. What can I do for you?']);
+  assert.equal(store.state().tasks.size, 0);
+  assert.deepEqual(calls.start, []);
+  await gateway.handle(says('find the cheapest laptop'));
+  assert.equal(store.state().tasks.size, 1);
+});
+
+test('a message becomes a task, said to the person, only when its first browser opens: an answer with no browser is the one reply', async () => {
+  const { store, gateway, sent } = setup({ noBrowser: true });
+  await gateway.handle(says('what is the capital of France?'));
+  store.append({ type: 'task.started', taskId: 't1' as TaskId });
+  store.append({ type: 'task.done', taskId: 't1' as TaskId, answer: 'Paris.' });
+  await until(() => sent.length === 1, 'the answer');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(sent.map((s) => s.text), ['Paris.']);
+  assert.ok(sent[0]?.replyTo !== undefined, 'the answer replies to the message that asked');
+
+  await gateway.handle(says('find the cheapest laptop'));
+  store.append({ type: 'browser.opened', taskId: 't2' as TaskId, provider: 'test' });
+  store.append({ type: 'browser.opened', taskId: 't2' as TaskId, provider: 'test' });
+  await until(() => sent.length === 2, 'the task message');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(sent.length, 2, 'announced once, however many browsers open');
+  assert.match(sent[1]!.text, /^New task: I am opening a browser for this\./);
 });

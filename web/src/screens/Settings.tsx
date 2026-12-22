@@ -8,7 +8,7 @@ type EndpointView = { name: string; kind: Kind; baseUrl: string | null; hasKey: 
 type Choice = { endpoint: string; model: string };
 type Price = { input: number; output: number; cacheRead: number | null; cacheWrite: number | null };
 type PriceRow = { model: string; builtIn: Price | null; owner: Price | null };
-type Limits = { tasksAtOnce: number; browsersAtOnce: number };
+type Limits = { tasksAtOnce: number; browsersAtOnce: number; notteProxies: boolean };
 type SettingsView = { endpoints: EndpointView[]; roles: Record<string, Choice>; pending: { name: string; kind: Kind; what: string; expiresAt: number } | null; owner: boolean; prices: PriceRow[]; limits: { saved: Limits; running: Limits } };
 
 const ROLE_TEXT: Record<string, string> = {
@@ -327,7 +327,7 @@ function PriceEditor({ row, onChanged }: { row: PriceRow; onChanged: () => void 
   );
 }
 
-const LIMIT_FIELDS: [keyof Limits, string, string][] = [
+const LIMIT_FIELDS: [Exclude<keyof Limits, "notteProxies">, string, string][] = [
   ["tasksAtOnce", "Tasks at once", "Requests that run at the same time; more wait in a queue. A task whose orchestrator is asking you before any work has started does not count. Applies from the next start."],
   ["browsersAtOnce", "Browsers at once", "Notte browsers open at the same time across all tasks; a worker over the limit waits its turn. Applies at the next browser that opens. Notte does not report a concurrency cap for this account (its usage API shows the plan only), so set this to what your plan allows."],
 ];
@@ -355,6 +355,22 @@ function LimitsSheet({ view, onChanged }: { view: SettingsView; onChanged: () =>
           ))}
         </tbody>
       </table>
+      <label style={{ display: "flex", gap: 8, alignItems: "flex-start", margin: "12px 0" }}>
+        <input
+          type="checkbox"
+          aria-label="Notte proxies"
+          checked={saved.notteProxies}
+          onChange={async (e) => {
+            const err = await post("/api/settings/limits", { notteProxies: e.target.checked });
+            setError(err);
+            if (!err) onChanged();
+          }}
+        />
+        <span>
+          <b>Notte proxies</b> {saved.notteProxies ? "on" : "off"}
+          <div className="muted">Each new Notte browser starts behind Notte's proxies when this is on. Applies at the next browser that opens; open browsers keep what they started with.</div>
+        </span>
+      </label>
       {error ? <p style={{ color: "var(--brick)" }}>{error}</p> : null}
       <button
         className="btn small"

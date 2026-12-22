@@ -309,11 +309,11 @@ describe('the service path', () => {
     assert.ok(root);
     assert.deepEqual([root.agent, root.attrs.role, root.attrs.codeVersion], ['/about-page', 'orchestrator', 'test']);
     const sends = spans.filter((s) => s.kind === 'channel.out' && s.name === 'send').sort((a, b) => a.startedAt - b.startedAt);
-    // The acknowledgement goes out while the message is handled; the answer goes out after the task ended.
+    // The task message goes out when the task's first browser opens, inside the task; the answer after it ended.
     assert.equal(sends.length, 2);
-    assert.equal(sends[0]?.parentSpanId, inbound.spanId);
+    assert.ok((sends[0]?.startedAt ?? 0) >= root.startedAt);
     assert.ok((sends[1]?.startedAt ?? 0) >= root.startedAt + root.durationMs);
-    assert.deepEqual(s.sent.slice(0, 2).map((m) => m.text), ['New task. Reply to this message to add to it, or send /stop to stop it.', 'It says we sell things.']);
+    assert.deepEqual(s.sent.slice(0, 2).map((m) => m.text), ['New task: I am opening a browser for this. Reply to this message to add to it, or send /stop to stop it.', 'It says we sell things.']);
 
     const stored = await monitor.store.getSummary('task-1');
     assert.ok(stored, 'a summary was written when the task ended');

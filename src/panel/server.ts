@@ -217,6 +217,10 @@ export async function startPanel(opts: {
         if (typeof n === 'string') return json(res, 400, { error: n });
         next[key] = n;
       }
+      if (body.notteProxies !== undefined) {
+        if (typeof body.notteProxies !== 'boolean') return json(res, 400, { error: '"notteProxies" is true or false.' });
+        next.notteProxies = body.notteProxies;
+      }
       return json(res, 200, { limits: opts.settings.setLimits(next) });
     }
 

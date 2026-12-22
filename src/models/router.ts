@@ -66,6 +66,19 @@ const NAME: ToolSpec = {
   },
 };
 
+const CHAT: ToolSpec = {
+  name: 'reply_or_task',
+  description: 'Say whether the message is small talk to answer in chat, or a request that needs work.',
+  schema: {
+    type: 'object',
+    properties: {
+      kind: { type: 'string', enum: ['chat', 'task'], description: 'chat: a greeting, thanks, how are you, a joke, a question about you. task: anything to look up, find, check, book, or do, or anything about an earlier task.' },
+      reply: { type: 'string', description: 'For chat: a short, warm reply of one or two sentences, as a friendly assistant. Empty for task.' },
+    },
+    required: ['kind', 'reply'],
+  },
+};
+
 const SPLIT: ToolSpec = {
   name: 'split_tasks',
   description: 'List the separate tasks the message asks for.',
@@ -142,6 +155,17 @@ export function modelJudge(complete: (req: ModelRequest) => Promise<ModelReply>)
       return tasks.length > 1 && tasks.length <= 8 ? tasks : [text];
     },
 
+    async converse(text: string, about: { name?: string } = {}) {
+      const system = [
+        'You are Browsy, a friendly assistant in a chat. Browsy can also browse the web and do things on sites for the person.',
+        'Decide whether the message is small talk (answer it yourself, briefly) or a request that needs work. When unsure, it is a task.',
+        ...(about.name ? [`The person is called ${about.name}.`] : []),
+        'Call reply_or_task once.',
+      ].join(' ');
+      const args = await ask(complete, CHAT, system, `Message: "${text.slice(0, 500)}"`);
+      const reply = args && args.kind === 'chat' && typeof args.reply === 'string' ? args.reply.trim() : '';
+      return reply || undefined;
+    },
     async nameTask(request: string) {
       // No title rather than the request's first words: a title that reads like half a sentence is worse than none.
       const args = await ask(complete, NAME, 'You name browser tasks. Call name_task once.', `Request: "${request.slice(0, 500)}"`);

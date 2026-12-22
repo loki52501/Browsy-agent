@@ -31,7 +31,10 @@ export function parseLogin(text: string): LoginFields | undefined {
   let name: { value: string; email: boolean } | undefined;
   let password: string | undefined;
   let mfaSecret: string | undefined;
-  for (const line of text.split(/\r?\n/)) {
+  // Fields one per line, or several on one line ("Username or email: x Password: y"): each known label starts a field.
+  const LABEL = /\b(username or email|user ?name|e-?mail|login|account|password|passcode|pwd|2fa(?: secret)?|mfa(?: secret)?|otp|authenticator(?: secret)?|two.?factor(?: secret)?|setup key)\s*:/gi;
+  const split = text.replace(LABEL, (label) => `\n${label}`);
+  for (const line of split.split(/\r?\n/)) {
     const m = /^\s*([^:]{1,60}):(.*)$/.exec(line);
     if (!m) continue;
     const label = m[1]!.toLowerCase();

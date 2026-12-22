@@ -119,7 +119,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   // Every browser of every task (and of the repair runs) counts toward the browsers-at-once limit, read at each open.
   const browser = limitBrowsers(
     config.browser.kind === 'notte'
-      ? monitor.browser(notteBrowser({ apiKey: config.browser.apiKey, ...(notteBase ? { baseUrl: notteBase } : {}), vaultFor: vaults!.vaultFor, proxies: false, onSession: (sessionId) => monitor.telemetry.annotate({ sessionId }), replayDir: replayDirOf(env, config.dataDir), paymentMode: env.BROWSY_PAYMENT_MODE === 'live' ? 'live' : 'test' }), { proxies: false })
+      ? monitor.browser(notteBrowser({ apiKey: config.browser.apiKey, ...(notteBase ? { baseUrl: notteBase } : {}), vaultFor: vaults!.vaultFor, proxies: () => limits.current().notteProxies, onSession: (sessionId) => monitor.telemetry.annotate({ sessionId }), replayDir: replayDirOf(env, config.dataDir), paymentMode: env.BROWSY_PAYMENT_MODE === 'live' ? 'live' : 'test' }), { get proxies() { return limits.current().notteProxies; } })
       : monitor.browser(localChrome({ headless: config.browser.headless }), { headless: config.browser.headless }),
     () => limits.current().browsersAtOnce,
   );
@@ -242,7 +242,7 @@ export async function startService(env: Record<string, string | undefined>, log:
     }
     return undefined;
   };
-  const limitsView = () => ({ saved: limits.current(), running: { tasksAtOnce: limits.started.tasksAtOnce, browsersAtOnce: limits.current().browsersAtOnce } });
+  const limitsView = () => ({ saved: limits.current(), running: { tasksAtOnce: limits.started.tasksAtOnce, browsersAtOnce: limits.current().browsersAtOnce, notteProxies: limits.current().notteProxies } });
   const settings: PanelSettings = {
     view: () => ({ endpoints: book.list(), roles: store.state().models, pending: book.pending(), owner: owner !== undefined, prices: prices.rows(), limits: limitsView() }),
     setLimits(next) {
@@ -266,7 +266,7 @@ export async function startService(env: Record<string, string | undefined>, log:
       return { ok: true, pending: asked.pending };
     },
   };
-  const gateway = createGateway({ store, channel, control: runner, judge, router, confirm, roster });
+  const gateway = createGateway({ store, channel, control: runner, judge, router, confirm, roster, personName: async (chatId) => { const p = await userOf(chatId).getProfile(); return p.callMe ?? p.name; } });
   // After the gateway listens, so the person hears about each task the restart stopped.
   runner.recover();
   // BROWSY_LIVE=1 (the live service only): a marker while any request is in flight, so tool jobs,

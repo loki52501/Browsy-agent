@@ -284,11 +284,11 @@ test('tasks at once and browsers at once default from the env and are saved like
   const dir = mkdtempSync(join(tmpdir(), 'limits-'));
   const file = join(dir, 'limits.json');
   const book = openLimitBook({ file, env: { BROWSY_TASKS_AT_ONCE: '4' } });
-  assert.deepEqual(book.current(), { tasksAtOnce: 4, browsersAtOnce: 6 });
+  assert.deepEqual(book.current(), { tasksAtOnce: 4, browsersAtOnce: 6, notteProxies: false });
   book.set({ tasksAtOnce: 2, browsersAtOnce: 9 });
-  assert.deepEqual(book.started, { tasksAtOnce: 4, browsersAtOnce: 6 }, 'tasks at once applies from the next start');
+  assert.deepEqual(book.started, { tasksAtOnce: 4, browsersAtOnce: 6, notteProxies: false }, 'tasks at once applies from the next start');
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { tasksAtOnce: 2, browsersAtOnce: 9 });
-  assert.deepEqual(openLimitBook({ file, env: { BROWSY_TASKS_AT_ONCE: '4' } }).current(), { tasksAtOnce: 2, browsersAtOnce: 9 });
+  assert.deepEqual(openLimitBook({ file, env: { BROWSY_TASKS_AT_ONCE: '4' } }).current(), { tasksAtOnce: 2, browsersAtOnce: 9, notteProxies: false });
   assert.throws(() => openLimitBook({ file: join(dir, 'none.json'), env: { BROWSY_BROWSERS_AT_ONCE: 'lots' } }), /BROWSY_BROWSERS_AT_ONCE/);
 });
 

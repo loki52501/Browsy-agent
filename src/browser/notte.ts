@@ -50,7 +50,8 @@ export function notteBrowser(opts: {
   apiKey: string;
   baseUrl?: string;
   pointer?: boolean;
-  proxies?: boolean;
+  /** Notte's proxies for each new browser: read at every open, so the Settings switch applies to the next browser. */
+  proxies?: boolean | (() => boolean);
   onSession?: (sessionId: string) => void;
   /** Where each session's replay video is saved once it has stopped (src/browser/replay.ts). Absent: none is kept. */
   replayDir?: string;
@@ -63,7 +64,7 @@ export function notteBrowser(opts: {
     name: 'notte',
     async open(signal?: AbortSignal, session?: OpenOptions) {
       const vaultId = session?.chatId !== undefined && opts.vaultFor ? await opts.vaultFor(session.chatId) : undefined;
-      const started = await startNotteSession({ apiKey: opts.apiKey, baseUrl: opts.baseUrl, proxies: opts.proxies, ...(vaultId ? { vaultId } : {}), signal });
+      const started = await startNotteSession({ apiKey: opts.apiKey, baseUrl: opts.baseUrl, proxies: typeof opts.proxies === 'function' ? opts.proxies() : opts.proxies, ...(vaultId ? { vaultId } : {}), signal });
       // The id is the only handle to the replay video, steps and files after the browser stops.
       opts.onSession?.(started.sessionId);
       // The viewer_url is an interactive capability (it can drive and close the browser): it is never kept,

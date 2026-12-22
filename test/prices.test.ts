@@ -104,11 +104,16 @@ test('a price set in Settings costs the next call; before it, the model is not p
   assert.ok(existsSync(join(modelsDir, 'prices.json')));
 
   // Limits sit beside the prices: browsers at once runs from the next open, tasks at once from the next start.
-  assert.deepEqual((await settings()).limits, { saved: { tasksAtOnce: 3, browsersAtOnce: 6 }, running: { tasksAtOnce: 3, browsersAtOnce: 6 } });
+  assert.deepEqual((await settings()).limits, { saved: { tasksAtOnce: 3, browsersAtOnce: 6, notteProxies: false }, running: { tasksAtOnce: 3, browsersAtOnce: 6, notteProxies: false } });
   assert.equal((await fetch(`${panel}/api/settings/limits`, { method: 'POST', headers: origin, body: JSON.stringify({ tasksAtOnce: 0 }) })).status, 400);
   const limited = await fetch(`${panel}/api/settings/limits`, { method: 'POST', headers: origin, body: JSON.stringify({ tasksAtOnce: 5, browsersAtOnce: 2 }) });
-  assert.deepEqual(await limited.json(), { limits: { saved: { tasksAtOnce: 5, browsersAtOnce: 2 }, running: { tasksAtOnce: 3, browsersAtOnce: 2 } } });
+  assert.deepEqual(await limited.json(), { limits: { saved: { tasksAtOnce: 5, browsersAtOnce: 2, notteProxies: false }, running: { tasksAtOnce: 3, browsersAtOnce: 2, notteProxies: false } } });
   assert.deepEqual(JSON.parse(readFileSync(join(modelsDir, 'limits.json'), 'utf8')), { tasksAtOnce: 5, browsersAtOnce: 2 });
+  // Notte's proxies: switched on from Settings, applying to the next browser.
+  const proxied = await fetch(`${panel}/api/settings/limits`, { method: 'POST', headers: origin, body: JSON.stringify({ notteProxies: true }) });
+  assert.equal(((await proxied.json()) as { limits: { saved: { notteProxies: boolean } } }).limits.saved.notteProxies, true);
+  const bad = await fetch(`${panel}/api/settings/limits`, { method: 'POST', headers: origin, body: JSON.stringify({ notteProxies: 'yes' }) });
+  assert.equal(bad.status, 400);
 });
 
 test("a model's usage reads its price at each call, so a changed price costs the next call", async () => {

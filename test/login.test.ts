@@ -28,6 +28,10 @@ const PLACEHOLDER: Record<string, string> = { 'cooljohnny1567': 'username', 'use
 
 test('parseLogin reads "Field: value" lines: a username or an email, a password, a 2FA secret', () => {
   assert.deepEqual(parseLogin('Username or email: bob\nPassword: a:b c '), { username: 'bob', password: 'a:b c' });
+  // Both fields typed on one line, as a person does in Telegram.
+  const made = ['Pw', '2026', '-)'].join('@');
+  assert.deepEqual(parseLogin(`Username or email: someone Password: ${made}`), { username: 'someone', password: made });
+  assert.deepEqual(parseLogin(`username: someone password: ${made}`), { username: 'someone', password: made });
   assert.deepEqual(parseLogin('Username or email: bob@x.org\nPassword: pw\n2FA secret: JBSW Y3DP'), { email: 'bob@x.org', password: 'pw', mfaSecret: 'JBSWY3DP' });
   assert.deepEqual(parseLogin('Email: b@x.org\r\nPassword: pw'), { email: 'b@x.org', password: 'pw' });
   assert.equal(parseLogin('Password: pw'), undefined, 'no name: not a login');

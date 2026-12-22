@@ -48,8 +48,10 @@ const STATUS_WORDS: Record<TaskStatus, string> = {
 /** The text sent to the person for an event, or undefined when the event says nothing to them. */
 function outboundText(event: Event, task: Task, state: State): string | undefined {
   switch (event.type) {
-    case 'task.created':
-      return 'New task. Reply to this message to add to it, or send /stop to stop it.';
+    // A message becomes a task, said to the person, only when its first browser opens; until then it is a chat
+    // and its answer is the one reply.
+    case 'browser.opened':
+      return 'New task: I am opening a browser for this. Reply to this message to add to it, or send /stop to stop it.';
     case 'task.asked':
       if (event.replyToApprove) {
         const how = task.channel.threadId === undefined ? 'reply to this message with yes' : 'answer yes in this thread';
@@ -125,6 +127,8 @@ export function createGateway(deps: {
   newId?: () => TaskId;
   /** A message that answers a change waiting for the owner's yes (Settings): what to reply, or undefined when it is not one. */
   confirm?: (inbound: Inbound) => string | undefined;
+  /** What the person is called, for a small-talk reply. */
+  personName?: (chatId: number) => Promise<string | undefined>;
   /** Who is served and who owns Browsy. Given: /model is the owner's alone, and the owner has /user and /users. */
   roster?: Roster;
 }): Gateway {
@@ -134,6 +138,8 @@ export function createGateway(deps: {
   const reasked = new Set<number>();
   /** The person's message that a new task's acknowledgment replies to. */
   const ackReplyTo = new Map<TaskId, number>();
+  /** Tasks whose first browser has been announced. */
+  const announced = new Set<TaskId>();
   /** Sends run one after another so the person reads them in event order. */
   let outbox = Promise.resolve();
 
@@ -141,13 +147,16 @@ export function createGateway(deps: {
     if (!('taskId' in event)) return;
     const task = store.state().tasks.get(event.taskId);
     if (!task) return;
+    if (event.type === 'browser.opened' && announced.has(task.id)) return;
+    if (event.type === 'browser.opened') announced.add(task.id);
     const body = outboundText(event, task, store.state());
     if (body === undefined) return;
     const to = task.channel;
     // The title starts a message only where it tells open tasks apart: two or more open in a chat with no thread per task.
     const open = [...store.state().tasks.values()].filter((t) => t.channel.chatId === task.channel.chatId && !TERMINAL.includes(t.status)).length;
     const text = task.title && to.threadId === undefined && open >= 2 ? `${task.title}\n${body}` : body;
-    const replyTo = event.type === 'task.created' ? ackReplyTo.get(task.id) : undefined;
+    // The task's first message to the person replies to the message that asked for it.
+    const replyTo = ackReplyTo.get(task.id);
     ackReplyTo.delete(task.id);
     outbox = outbox.then(async () => {
       try {
@@ -181,6 +190,9 @@ export function createGateway(deps: {
   async function route(inbound: Inbound, text: string, to: Resolution, isDirect = false): Promise<void> {
     if (to.kind === 'ask') return askWhich(inbound, text, to.candidates);
     if (to.kind === 'new') {
+      // Small talk is answered in chat, as a chatbot would: no task, no agents.
+      const chat = await converse(inbound, text);
+      if (chat) return reply(inbound, chat);
       for (const request of await splitTasks(text)) await createTask(inbound, request);
       return;
     }
@@ -217,6 +229,17 @@ export function createGateway(deps: {
     } catch (err) {
       console.error('The judge could not split a message; treating it as one task:', err);
       return [text];
+    }
+  }
+
+  async function converse(inbound: Inbound, text: string): Promise<string | undefined> {
+    // Only a short message can be small talk; anything longer is a request.
+    if (!judge?.converse || text.length > 200 || inbound.file) return undefined;
+    try {
+      return await judge.converse(text, deps.personName ? { name: await deps.personName(inbound.channel.chatId) } : {});
+    } catch (err) {
+      console.error('The judge could not tell small talk from a request:', err instanceof Error ? err.message : err);
+      return undefined;
     }
   }
 
