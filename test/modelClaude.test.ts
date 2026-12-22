@@ -325,3 +325,13 @@ test('claude: kind and what it supports', () => {
   assert.deepEqual(model.price, { input: 4, output: 20, cached: 0.2 });
   assert.deepEqual(model.supports, { steering: true, answerLaterTools: false, ownBrowserTools: true });
 });
+
+test('structured output is sent with every object closed, as the API requires', async () => {
+  fake.reply(said('{"verdict":"pass"}'));
+  const schema = { type: 'object', properties: { verdict: { type: 'string' }, notes: { type: 'object', properties: { why: { type: 'string' } } } }, required: ['verdict'] };
+  await claude().complete({ instructions: 'check', items: [person('x')], tools: [], output: schema, signal: new AbortController().signal } as never);
+  const sent = fake.seen.at(-1)?.body as { output_config?: { format?: { schema?: Record<string, any> } } };
+  assert.equal(sent.output_config?.format?.schema?.additionalProperties, false);
+  assert.equal(sent.output_config?.format?.schema?.properties?.notes?.additionalProperties, false);
+  assert.equal((schema as Record<string, unknown>).additionalProperties, undefined, "the caller's schema is not changed");
+});

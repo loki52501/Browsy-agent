@@ -99,7 +99,7 @@ test('a first message starts a task, opens its thread and acknowledges it by nam
   await gateway.handle(msg);
 
   const task = store.state().tasks.get('t1' as TaskId);
-  assert.equal(task?.title, 'find the cheapest laptop');
+  assert.equal(task?.title, '', 'with no judge to name it, no title rather than its first words');
   assert.equal(task?.request, 'find the cheapest laptop on shop.test please');
   assert.deepEqual(task?.model, DEFAULTS.lead);
   assert.deepEqual(task?.channel, { kind: 'telegram', chatId: CHAT, threadId: 77 });
@@ -107,7 +107,7 @@ test('a first message starts a task, opens its thread and acknowledges it by nam
 
   await until(() => store.state().sent.size === 1, 'the acknowledgment');
   const [ack] = sent;
-  assert.ok(ack?.text.startsWith('find the cheapest laptop\n'), ack?.text);
+  assert.ok(ack?.text.startsWith('New task.'), `one open task: no title line: ${ack?.text}`);
   assert.equal(ack?.replyTo, msg.messageId);
   assert.equal(store.state().sent.get(`${CHAT}:${ack?.messageId}`), 't1');
 });
@@ -152,14 +152,14 @@ test('a reply to a finished task starts nothing and says the task is finished', 
   store.append({ type: 'task.started', taskId: 't1' as TaskId });
   store.append({ type: 'task.done', taskId: 't1' as TaskId, answer: '$449 at shop.test' });
   await until(() => sent.length === 2, 'the answer');
-  assert.equal(sent[1]?.text, 'find the cheapest laptop\n$449 at shop.test');
+  assert.equal(sent[1]?.text, '$449 at shop.test');
 
   const before = store.events().length;
   await gateway.handle(says('and a mouse?', { replyTo: sent[1]?.messageId }));
   assert.deepEqual(calls.deliver, []);
   assert.deepEqual(calls.start, ['t1']);
   assert.equal(store.events().length, before);
-  assert.match(sent[2]?.text ?? '', /^find the cheapest laptop\n.*finished/);
+  assert.match(sent[2]?.text ?? '', /^"find the cheapest laptop"\n.*finished/);
 });
 
 test('an unplaced message asks which task, and the number picked routes the original text', async () => {
@@ -229,8 +229,8 @@ test('/stop@botname as a reply stops the task that message was about', async () 
   const { store, gateway, sent, calls } = setup({ tasks: [['laptop', 'Cheapest laptop']] });
   await gateway.handle(says('find a flight to Rome'));
   await gateway.handle(says('2'));
-  await until(() => sent.some((s) => s.text.startsWith('find a flight to\n')), 'the acknowledgment');
-  const ack = sent.find((s) => s.text.startsWith('find a flight to\n'));
+  await until(() => sent.some((s) => s.text.includes('New task.')), 'the acknowledgment');
+  const ack = sent.find((s) => s.text.includes('New task.'));
   await gateway.handle(says('/stop@browsy_bot', { replyTo: ack?.messageId }));
   assert.deepEqual(calls.stop, ['t1']);
 });
@@ -283,8 +283,8 @@ test('outbound messages start with the title, go into the thread and are recorde
   await new Promise((r) => setTimeout(r, 20));
 
   assert.equal(sent.length, 4);
-  assert.deepEqual(sent.map((s) => s.text.split('\n')[0]), Array(4).fill('find the cheapest laptop'));
-  assert.deepEqual(sent.map((s) => s.text.split('\n')[1]), [sent[0]?.text.split('\n')[1], 'Which size?', 'A login wall blocks me. Can you sign in?', 'Could not finish: shop.test is down']);
+  // In its own thread a message needs no title line.
+  assert.deepEqual(sent.map((s) => s.text.split('\n')[0]), [sent[0]?.text.split('\n')[0], 'Which size?', 'A login wall blocks me. Can you sign in?', 'Could not finish: shop.test is down']);
   assert.deepEqual(sent.slice(1).map((s) => s.to.threadId), [77, 77, 77]);
   const recorded = store.events({ taskId: id }).filter((e) => e.type === 'channel.sent');
   assert.equal(recorded.length, 4);
@@ -297,7 +297,7 @@ test('a failing send is logged and later messages still go out', async (t) => {
   store.append({ type: 'task.started', taskId: 't1' as TaskId });
   store.append({ type: 'task.stopped', taskId: 't1' as TaskId });
   await until(() => sent.length === 1, 'the stopped message');
-  assert.equal(sent[0]?.text, 'find the cheapest laptop\nStopped.');
+  assert.equal(sent[0]?.text, 'Stopped.');
   assert.equal(errors.mock.callCount(), 1);
 });
 
@@ -324,4 +324,12 @@ test('a file is never dropped: with no words it starts a task that says where th
   await gateway.handle(says('   '));
   assert.equal(store.state().tasks.size, 1, 'a message with no words and no file is still nothing');
   gateway.dispose();
+});
+
+test('a title starts a message only where it tells two open tasks apart', async () => {
+  const { store, gateway, sent } = setup({ tasks: [['laptop', 'Cheapest laptop'], ['rome', 'Flight to Rome']] });
+  store.append({ type: 'task.asked', taskId: 'laptop' as TaskId, question: 'Which size?' });
+  await until(() => sent.some((s) => s.text.includes('Which size?')), 'the question');
+  void gateway;
+  assert.equal(sent.at(-1)?.text, 'Cheapest laptop\nWhich size?\n(Reply to this message to answer.)');
 });

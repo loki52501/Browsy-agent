@@ -57,6 +57,9 @@ function fromWire(body: unknown): ModelReply {
 }
 
 /** Anthropic Messages API. The model id is chosen per call. */
+/** Models that refused a forced tool call: asked without forcing from then on. */
+const NO_FORCED_TOOLS = new Set<string>();
+
 export function anthropicEndpoint(opts: { name: string; baseUrl?: string; apiKey: string; contextTokens?: number }): ModelEndpoint {
   // A base address given with its /v1 (as people copy it) is the same address: /v1/messages is added here.
   const url = (opts.baseUrl ?? 'https://api.anthropic.com').replace(/\/+$/, '').replace(/\/v1$/, '') + '/v1/messages';
@@ -66,30 +69,37 @@ export function anthropicEndpoint(opts: { name: string; baseUrl?: string; apiKey
     contextTokens: opts.contextTokens ?? 200_000,
     async complete(model: string, req: ModelRequest): Promise<ModelReply> {
       const choice = toolChoiceOf(req);
-      const body = {
-        model,
-        max_tokens: req.maxTokens ?? 4096,
-        // Automatic caching: the breakpoint sits on the last block and moves forward each turn,
-        // so everything already sent is billed at the cached rate as long as history is only added to.
-        cache_control: { type: 'ephemeral' },
-        system: req.system,
-        messages: toWire(req.messages),
-        ...(req.tools.length > 0
-          ? {
-              tools: req.tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.schema })),
-              tool_choice: typeof choice === 'string' ? { type: choice } : { type: 'tool', name: choice.name },
-            }
-          : {}),
+      // Some models refuse a forced tool call ("tool_choice: type tool and any are not supported for this
+      // model"). For those, the call is left to the model and the instructions name the tool instead.
+      const forced = typeof choice === 'string' ? choice !== 'auto' && choice !== 'none' : true;
+      const send = (unforced: boolean) => {
+        const named = typeof choice === 'string' ? 'one of the tools' : `the ${choice.name} tool`;
+        const body = {
+          model,
+          max_tokens: req.maxTokens ?? 4096,
+          // Automatic caching: the breakpoint sits on the last block and moves forward each turn,
+          // so everything already sent is billed at the cached rate as long as history is only added to.
+          cache_control: { type: 'ephemeral' },
+          system: unforced ? `${req.system}\nAnswer only by calling ${named}, once.` : req.system,
+          messages: toWire(req.messages),
+          ...(req.tools.length > 0
+            ? {
+                tools: req.tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.schema })),
+                tool_choice: unforced ? { type: 'auto' } : typeof choice === 'string' ? { type: choice } : { type: 'tool', name: choice.name },
+              }
+            : {}),
+        };
+        return postJson({ label: `anthropic endpoint "${opts.name}"`, url, headers: { 'x-api-key': opts.apiKey, 'anthropic-version': '2026-10-21' }, body, secret: opts.apiKey, signal: req.signal });
       };
-      const reply = await postJson({
-        label: `anthropic endpoint "${opts.name}"`,
-        url,
-        headers: { 'x-api-key': opts.apiKey, 'anthropic-version': '2026-10-21' },
-        body,
-        secret: opts.apiKey,
-        signal: req.signal,
-      });
-      return fromWire(reply);
+      if (forced && req.tools.length > 0 && !NO_FORCED_TOOLS.has(model)) {
+        try {
+          return fromWire(await send(false));
+        } catch (error) {
+          if (!(error instanceof Error) || !/tool_choice[^]*not supported/i.test(error.message)) throw error;
+          NO_FORCED_TOOLS.add(model);
+        }
+      }
+      return fromWire(await send(forced && req.tools.length > 0));
     },
   };
 }

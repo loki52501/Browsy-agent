@@ -313,7 +313,7 @@ describe('the service path', () => {
     assert.equal(sends.length, 2);
     assert.equal(sends[0]?.parentSpanId, inbound.spanId);
     assert.ok((sends[1]?.startedAt ?? 0) >= root.startedAt + root.durationMs);
-    assert.deepEqual(s.sent.slice(0, 2).map((m) => m.text), ['About page\nNew task. Reply to this message to add to it, or send /stop to stop it.', 'About page\nIt says we sell things.']);
+    assert.deepEqual(s.sent.slice(0, 2).map((m) => m.text), ['New task. Reply to this message to add to it, or send /stop to stop it.', 'It says we sell things.']);
 
     const stored = await monitor.store.getSummary('task-1');
     assert.ok(stored, 'a summary was written when the task ended');

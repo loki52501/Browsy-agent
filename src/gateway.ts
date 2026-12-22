@@ -1,6 +1,6 @@
 // Turns chat messages into task events and task events into chat messages.
 import { randomUUID } from 'node:crypto';
-import { ROLES } from './contracts.ts';
+import { ROLES, TERMINAL } from './contracts.ts';
 import type {
   Channel,
   ChannelRef,
@@ -56,7 +56,7 @@ function outboundText(event: Event, task: Task): string | undefined {
       return `Could not finish: ${event.error}`;
     case 'task.stopped':
       return event.restarted
-        ? `Stopped: Browsy restarted while "${task.title}" was running. It will not run again by itself; send the request again to run it.`
+        ? `Stopped: Browsy restarted while "${nameOf(task)}" was running. It will not run again by itself; send the request again to run it.`
         : 'Stopped.';
     case 'anomaly':
       return event.anomaly.severity === 'high' && event.remedy.kind === 'ask_user' ? event.remedy.message : undefined;
@@ -70,12 +70,15 @@ function findTask(text: string, tasks: Task[]): Task | undefined {
   const said = text.trim().toLowerCase().replace(/[.)]$/, '');
   if (/^\d+$/.test(said)) return tasks[Number(said) - 1];
   return tasks
-    .filter((task) => said.includes(task.title.toLowerCase()))
+    .filter((task) => task.title !== '' && said.includes(task.title.toLowerCase()))
     .sort((a, b) => b.title.length - a.title.length)[0];
 }
 
+/** How a task is named to the person: its title, or the start of its request in quotes when it has none. */
+const nameOf = (task: Task): string => task.title || `"${quote(task.request)}"`;
+
 function numbered(tasks: Task[]): string[] {
-  return tasks.map((task, i) => `${i + 1}. ${task.title}`);
+  return tasks.map((task, i) => `${i + 1}. ${nameOf(task)}`);
 }
 
 function quote(text: string): string {
@@ -122,7 +125,9 @@ export function createGateway(deps: {
     const body = outboundText(event, task);
     if (body === undefined) return;
     const to = task.channel;
-    const text = `${task.title}\n${body}`;
+    // The title starts a message only where it tells open tasks apart: two or more open in a chat with no thread per task.
+    const open = [...store.state().tasks.values()].filter((t) => t.channel.chatId === task.channel.chatId && !TERMINAL.includes(t.status)).length;
+    const text = task.title && to.threadId === undefined && open >= 2 ? `${task.title}\n${body}` : body;
     const replyTo = event.type === 'task.created' ? ackReplyTo.get(task.id) : undefined;
     ackReplyTo.delete(task.id);
     outbox = outbox.then(async () => {
@@ -165,7 +170,7 @@ export function createGateway(deps: {
     }
     await reply(
       inbound,
-      `${task?.title ?? 'That task'}\nThis task has finished, so I did not pass that on. Send it as a new message in the main chat to start a new task.`,
+      `${task ? nameOf(task) : 'That task'}\nThis task has finished, so I did not pass that on. Send it as a new message in the main chat to start a new task.`,
     );
   }
 
@@ -176,7 +181,7 @@ export function createGateway(deps: {
     const chat: ChannelRef = { kind, chatId };
     ackReplyTo.set(taskId, inbound.messageId);
     store.append({ type: 'task.created', taskId, title, request, channel: chat, model: { ...store.state().models.lead } });
-    const threadId = await channel.openThread(chatId, title).catch((err: unknown) => {
+    const threadId = await channel.openThread(chatId, title || 'Browsy task').catch((err: unknown) => {
       console.error(`Could not open a thread for task ${taskId}:`, err);
       return undefined;
     });
@@ -196,13 +201,13 @@ export function createGateway(deps: {
   }
 
   async function nameTask(request: string): Promise<string> {
-    const fallback = titleFrom(request.split(/\s+/).slice(0, 4).join(' '));
-    if (!judge) return fallback;
+    // No title rather than the request's first words; the judge logs why it could not name one.
+    if (!judge) return '';
     try {
-      return titleFrom(await judge.nameTask(request)) || fallback;
+      return titleFrom(await judge.nameTask(request));
     } catch (err) {
-      console.error('The judge could not name a task; using its first words:', err);
-      return fallback;
+      console.error('The judge could not name a task:', err instanceof Error ? err.message : err);
+      return '';
     }
   }
 
@@ -255,7 +260,7 @@ export function createGateway(deps: {
   const listTasks: Command = (inbound) => {
     const open = openTasks(store.state(), inbound.channel.chatId);
     if (open.length === 0) return reply(inbound, 'No open tasks.');
-    const lines = open.map((task, i) => `${i + 1}. ${task.title} (${STATUS_WORDS[task.status]}, ${task.steps} steps)`);
+    const lines = open.map((task, i) => `${i + 1}. ${nameOf(task)} (${STATUS_WORDS[task.status]}, ${task.steps} steps)`);
     return reply(inbound, ['Open tasks:', ...lines].join('\n'));
   };
 

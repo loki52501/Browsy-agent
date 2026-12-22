@@ -21,7 +21,8 @@ test('a struggle on a site becomes a recipe that the next task on that site uses
     rmSync(dataDir, { recursive: true, force: true });
   });
 
-  assert.deepEqual(run.answers, ['Search for blue kettle\nThe shop says: You searched for: blue kettle', 'Search for red teapot\nThe shop says: You searched for: red teapot']);
+  // One open task at a time: no title line.
+  assert.deepEqual(run.answers, ['The shop says: You searched for: blue kettle', 'The shop says: You searched for: red teapot']);
   // The three clicks on a ref that is gone were flagged live; both flags are on the same steps and got one fix.
   assert.deepEqual(run.flags.map((f) => [f.kind, f.site, f.status]).sort(), [['error', '127.0.0.1', 'fixed'], ['loop', '127.0.0.1', 'fixed']]);
   assert.deepEqual(run.fixes.map((f) => [f.kind, f.status]), [['recipe', 'accepted']]);

@@ -69,7 +69,7 @@ test('a task running when the service is killed is stopped on the next start, no
   await until(() => telegram.sent.length > before, 'the message about the stopped task', 30_000);
   await new Promise((resolve) => setTimeout(resolve, 500));
   const after = telegram.sent.slice(before);
-  assert.deepEqual(after, ['Kettle question\nStopped: Browsy restarted while "Kettle question" was running. It will not run again by itself; send the request again to run it.']);
+  assert.deepEqual(after, ['Stopped: Browsy restarted while "Kettle question" was running. It will not run again by itself; send the request again to run it.']);
   const [task] = [...service.store.state().tasks.values()];
   assert.equal(task?.status, 'stopped');
   await service.idle();

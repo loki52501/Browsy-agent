@@ -96,8 +96,11 @@ async function ask(
   try {
     const reply = await complete(req);
     const call = reply.calls.find((c) => c.name === tool.name);
+    if (!call) console.error(`The judge's ${tool.name} call answered without calling the tool.`);
     return call && isRecord(call.args) ? call.args : undefined;
-  } catch {
+  } catch (error) {
+    // Said, not hidden: a failing judge is why a task has no title or a message goes to the wrong task.
+    console.error(`The judge's ${tool.name} call failed: ${error instanceof Error ? error.message.split('\n')[0]!.slice(0, 300) : String(error)}`);
     return undefined;
   }
 }
@@ -140,10 +143,9 @@ export function modelJudge(complete: (req: ModelRequest) => Promise<ModelReply>)
     },
 
     async nameTask(request: string) {
-      const fallback = firstWords(request, 4) || 'New task';
+      // No title rather than the request's first words: a title that reads like half a sentence is worse than none.
       const args = await ask(complete, NAME, 'You name browser tasks. Call name_task once.', `Request: "${request.slice(0, 500)}"`);
-      const title = args && typeof args.title === 'string' ? firstWords(args.title.replace(/^["'\s]+|["'.\s]+$/g, ''), 4) : '';
-      return title || fallback;
+      return args && typeof args.title === 'string' ? firstWords(args.title.replace(/^["'\s]+|["'.\s]+$/g, ''), 4) : '';
     },
   };
 }

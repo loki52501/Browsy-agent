@@ -274,12 +274,35 @@ test('judge.whichTask: "none" means a new task; failures and malformed replies g
   assert.deepEqual(await scripted(async () => replyWith('pick_task', { taskId: 't1', confidence: 7 })).whichTask('x', open), { taskId: 't1', confidence: 1 });
 });
 
-test('judge.nameTask: uses the model title, cut to 4 words, and falls back to the first 4 words', async () => {
+test('judge.nameTask: uses the model title, cut to 4 words, and gives no title (never the first words) when naming fails, saying why', async (t) => {
+  const errors = t.mock.method(console, 'error', () => {});
   assert.equal(await modelJudge(async () => replyWith('name_task', { title: '"Cheap Goa flights"' })).nameTask('find flights'), 'Cheap Goa flights');
   assert.equal(await modelJudge(async () => replyWith('name_task', { title: 'one two three four five six' })).nameTask('x'), 'one two three four');
   const request = 'please find me the cheapest flight to Goa next week';
-  assert.equal(await modelJudge(async () => Promise.reject(new Error('down'))).nameTask(request), 'please find me the');
-  assert.equal(await modelJudge(async () => replyWith('name_task', { title: 42 })).nameTask(request), 'please find me the');
+  assert.equal(await modelJudge(async () => Promise.reject(new Error('down'))).nameTask(request), '');
+  assert.equal(await modelJudge(async () => replyWith('name_task', { title: 42 })).nameTask(request), '');
+  assert.match(String(errors.mock.calls[0]?.arguments[0]), /The judge's name_task call failed: down/);
+});
+
+test('a model that refuses a forced tool call is asked again with the call left to it, and remembered', async () => {
+  const bodies: Array<{ tool_choice?: { type: string }; system?: string }> = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    bodies.push(body);
+    if (body.tool_choice?.type === 'tool') return new Response(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'tool_choice: type "tool" and "any" are not supported for this model.' } }), { status: 400, headers: { 'content-type': 'application/json' } });
+    return new Response(JSON.stringify({ content: [{ type: 'tool_use', id: 'c1', name: 'name_task', input: { title: 'Goa flights' } }], stop_reason: 'tool_use', usage: { input_tokens: 1, output_tokens: 1 } }), { headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  try {
+    const endpoint = anthropicEndpoint({ name: 'a', apiKey: 'k' });
+    const judge = modelJudge((req) => endpoint.complete('claude-refuses-forcing', req));
+    assert.equal(await judge.nameTask('find flights to Goa'), 'Goa flights');
+    assert.equal(await judge.nameTask('again'), 'Goa flights');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.deepEqual(bodies.map((b) => b.tool_choice?.type), ['tool', 'auto', 'auto'], 'forced once, then left to the model, then remembered');
+  assert.match(bodies[1]!.system ?? '', /Answer only by calling the name_task tool, once\./);
 });
 
 test('an Anthropic base address given with its /v1 is the same address', async () => {

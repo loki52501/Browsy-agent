@@ -160,7 +160,7 @@ export class ClaudeModel implements Model {
         messages: toMessages(req.items, plan),
         ...(req.tools.length > 0 ? { tools: presented(plan) } : {}),
         ...extra,
-        ...(req.output ? { output_config: { ...(isRecord(extra.output_config) ? extra.output_config : {}), format: { type: 'json_schema', schema: req.output } } } : {}),
+        ...(req.output ? { output_config: { ...(isRecord(extra.output_config) ? extra.output_config : {}), format: { type: 'json_schema', schema: closed(req.output) } } } : {}),
       },
       secret: this.#opts.apiKey,
       signal: req.signal,
@@ -199,4 +199,13 @@ export class ClaudeModel implements Model {
     const compacted = await compactItems(this, items, this.#opts.keepRecent ?? 8, this.#now);
     return compacted === items ? items : mapSealed(compacted, PROVIDER, withoutThinking);
   }
+}
+
+/** Structured output wants every object closed ("additionalProperties must be explicitly set to false"). */
+function closed(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(closed);
+  if (!isRecord(schema)) return schema;
+  const out: Record<string, unknown> = Object.fromEntries(Object.entries(schema).map(([k, v]) => [k, k === 'properties' && isRecord(v) ? Object.fromEntries(Object.entries(v).map(([p, s]) => [p, closed(s)])) : closed(v)]));
+  if (out.type === 'object' && out.additionalProperties === undefined) out.additionalProperties = false;
+  return out;
 }

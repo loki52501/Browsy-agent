@@ -91,8 +91,8 @@ test('a Telegram request runs as an orchestrator and a worker in a real browser,
   await until(() => telegram.sent.length === 4, 'the answer');
   assert.deepEqual(telegram.sent.slice(1), [
     'Nice to meet you, Loki.',
-    'Blue kettle search\nNew task. Reply to this message to add to it, or send /stop to stop it.',
-    'Blue kettle search\nThe shop says: You searched for: blue kettle',
+    'New task. Reply to this message to add to it, or send /stop to stop it.',
+    'The shop says: You searched for: blue kettle',
   ]);
   const [task] = [...service.store.state().tasks.values()];
   assert.ok(task);
