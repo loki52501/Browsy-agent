@@ -11,7 +11,8 @@ import { readConfig } from './config.ts';
 import { TERMINAL } from './contracts.ts';
 import type { EventStore, Inbound, Model, ModelChoice, Task, TaskId } from './contracts.ts';
 import { createGateway } from './gateway.ts';
-import { openUserMemory, type UserStore } from './memory/userMemory.ts';
+import { openPgUserMemory, openUserMemory, USER_TABLES, type UserStore } from './memory/userMemory.ts';
+import { openPostgres } from './postgres.ts';
 import { ChatModel } from './models/chatModel.ts';
 import { ClaudeModel } from './models/claudeModel.ts';
 import { OPENAI_PRICE_TABLE, priceOf } from './models/prices.ts';
@@ -132,10 +133,14 @@ export async function startService(env: Record<string, string | undefined>, log:
     recipeTool: (sites) => useRecipeTool(sites.flatMap((site) => library.recipesFor(site)), { record: (id, passed) => library.record(id, passed), telemetry: monitor.telemetry }),
   });
   const siteNotes = siteNotesFrom(() => library.notes());
+  // Browsy's own stores go to Postgres when DATABASE_URL is set; files under the data folder otherwise.
+  const databaseUrl = env.DATABASE_URL?.trim();
+  const db = databaseUrl ? await openPostgres(databaseUrl) : undefined;
+  if (db) await db.query(USER_TABLES);
   const users = new Map<number, UserStore>();
   const userOf = (chatId: number): UserStore => {
     let user = users.get(chatId);
-    if (!user) users.set(chatId, (user = openUserMemory({ dataDir: config.dataDir, chatId })));
+    if (!user) users.set(chatId, (user = db ? openPgUserMemory({ db, chatId }) : openUserMemory({ dataDir: config.dataDir, chatId })));
     return user;
   };
   const runner = createRunner({
@@ -300,6 +305,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   log(paired ? 'Telegram: listening.' : 'Telegram: pairing mode. Message the bot to get your chat id.');
   log(watching ? 'Watch and fix: on.' : 'Watch and fix: off (set BROWSY_WATCH=on).');
   log(monitor.mode === 'on' ? `Monitoring: on. Read it at ${panel.url}/monitor or with: node scripts/monitor-report.ts last` : 'Monitoring: off (MONITOR=off).');
+  log(db ? 'User memory: Postgres (DATABASE_URL).' : 'User memory: files under the data folder.');
 
   return {
     panelUrl: panel.url,
@@ -314,6 +320,7 @@ export async function startService(env: Record<string, string | undefined>, log:
       for (const stop of stopWatching) stop();
       await panel.close();
       await monitor.stop();
+      await db?.close();
       unmark();
       if (live) markInFlight(0, env);
     },

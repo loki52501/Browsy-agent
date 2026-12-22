@@ -1,9 +1,11 @@
-// What Browsy keeps about one person, on the file store. One person per chat id:
+// What Browsy keeps about one person, one person per chat id, in Postgres when DATABASE_URL is set,
+// otherwise on the file store:
 //   <dataDir>/users/<chatId>/user.json      profile, preferences, notes; rewritten whole, so forgetting really removes
 //   <dataDir>/users/<chatId>/history.jsonl  what was said and done, one line per session item; append-only
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { HistoryHit, Inbound, Item, Note, SessionId, UserMemory, UserProfile } from '../contracts.ts';
+import type { Postgres } from '../postgres.ts';
 
 /** Where the name question stands for a chat whose profile has no name yet. Absent: not asked. */
 export type NameQuestion = { status: 'asked'; held?: Inbound } | { status: 'declined' };
@@ -28,17 +30,28 @@ type HistoryLine = { session: SessionId; text: string; at: number };
 const HISTORY_HITS = 20;
 const SNIPPET_CHARS = 200;
 
+/** Where one person's memory is kept: their record (profile, preferences, notes) and their history. */
+type Backend = {
+  read(): Promise<UserFile>;
+  /** Reads the record, applies `apply` and writes it back, with no other change in between. */
+  change<T>(apply: (user: UserFile) => T): Promise<T>;
+  append(line: HistoryLine): Promise<void>;
+  /** The whole history, oldest first. */
+  lines(): Promise<HistoryLine[]>;
+};
+
+const EMPTY = (): UserFile => ({ profile: {}, preferences: {}, notes: {} });
+
+/** One person's memory on the file store: <dataDir>/users/<chatId>/. */
 export function openUserMemory(opts: { dataDir: string; chatId: number; now?: () => number }): UserStore {
-  const { chatId } = opts;
-  const now = opts.now ?? Date.now;
-  const dir = join(opts.dataDir, 'users', String(chatId));
+  const dir = join(opts.dataDir, 'users', String(opts.chatId));
   const file = join(dir, 'user.json');
   const historyFile = join(dir, 'history.jsonl');
 
   // Every call reads the file and writes it back without awaiting in between, so two agents
   // working for the same person never overwrite each other's change.
   function read(): UserFile {
-    if (!existsSync(file)) return { profile: {}, preferences: {}, notes: {} };
+    if (!existsSync(file)) return EMPTY();
     try {
       return JSON.parse(readFileSync(file, 'utf8')) as UserFile;
     } catch (err) {
@@ -46,25 +59,85 @@ export function openUserMemory(opts: { dataDir: string; chatId: number; now?: ()
     }
   }
 
-  function change<T>(apply: (user: UserFile) => T): T {
-    const user = read();
-    const result = apply(user);
-    mkdirSync(dir, { recursive: true });
-    // Written beside the file and renamed over it, so a crash never leaves half a file.
-    const draft = `${file}.${process.pid}.tmp`;
-    writeFileSync(draft, JSON.stringify(user, null, 2) + '\n');
-    renameSync(draft, file);
-    return result;
-  }
+  return memoryOn(opts.chatId, opts.now ?? Date.now, {
+    read: async () => read(),
+    async change(apply) {
+      const user = read();
+      const result = apply(user);
+      mkdirSync(dir, { recursive: true });
+      // Written beside the file and renamed over it, so a crash never leaves half a file.
+      const draft = `${file}.${process.pid}.tmp`;
+      writeFileSync(draft, JSON.stringify(user, null, 2) + '\n');
+      renameSync(draft, file);
+      return result;
+    },
+    async append(line) {
+      mkdirSync(dir, { recursive: true });
+      // The line break goes first, so a line cut short by a crash never runs into the next one.
+      appendFileSync(historyFile, '\n' + JSON.stringify(line));
+    },
+    async lines() {
+      if (!existsSync(historyFile)) return [];
+      return readFileSync(historyFile, 'utf8').split('\n').flatMap((line) => parseLine(line) ?? []);
+    },
+  });
+}
 
+/** The tables of user memory in Postgres: one record per chat id, and the history, one row per item. */
+export const USER_TABLES = `
+create table if not exists browsy_users (
+  chat_id bigint primary key,
+  doc jsonb not null,
+  updated_at timestamptz not null default now()
+);
+create table if not exists browsy_history (
+  id bigserial primary key,
+  chat_id bigint not null,
+  session text not null,
+  text text not null,
+  at bigint not null
+);
+create index if not exists browsy_history_chat on browsy_history (chat_id, id);
+`;
+
+/** One person's memory in Postgres. Every query names the chat id, so no call reaches another person's rows. */
+export function openPgUserMemory(opts: { db: Postgres; chatId: number; now?: () => number }): UserStore {
+  const { db, chatId } = opts;
+  return memoryOn(chatId, opts.now ?? Date.now, {
+    async read() {
+      const { rows } = await db.query<{ doc: UserFile }>('select doc from browsy_users where chat_id = $1', [chatId]);
+      return rows[0]?.doc ?? EMPTY();
+    },
+    change: (apply) =>
+      db.transaction(async (query) => {
+        // The row is made if missing and then locked, so two agents for the same person take turns.
+        await query('insert into browsy_users (chat_id, doc) values ($1, $2) on conflict (chat_id) do nothing', [chatId, EMPTY()]);
+        const { rows } = await query<{ doc: UserFile }>('select doc from browsy_users where chat_id = $1 for update', [chatId]);
+        const user = rows[0]?.doc ?? EMPTY();
+        const result = apply(user);
+        await query('update browsy_users set doc = $2, updated_at = now() where chat_id = $1', [chatId, user]);
+        return result;
+      }),
+    async append(line) {
+      await db.query('insert into browsy_history (chat_id, session, text, at) values ($1, $2, $3, $4)', [chatId, line.session, line.text, line.at]);
+    },
+    async lines() {
+      const { rows } = await db.query<{ session: string; text: string; at: string }>('select session, text, at from browsy_history where chat_id = $1 order by id', [chatId]);
+      return rows.map((row) => ({ session: row.session as SessionId, text: row.text, at: Number(row.at) }));
+    },
+  });
+}
+
+/** One person's memory, the same on either store. */
+function memoryOn(chatId: number, now: () => number, store: Backend): UserStore {
   const profileOf = (user: UserFile): UserProfile => ({ chatId, ...user.profile });
 
   return {
     async getProfile() {
-      return profileOf(read());
+      return profileOf(await store.read());
     },
     async setProfile(patch) {
-      return change((user) => {
+      return store.change((user) => {
         const { name, callMe } = { ...user.profile, ...patch };
         user.profile = { ...(name ? { name } : {}), ...(callMe ? { callMe } : {}) };
         if (name) delete user.nameQuestion;
@@ -73,28 +146,28 @@ export function openUserMemory(opts: { dataDir: string; chatId: number; now?: ()
     },
 
     async preferences() {
-      return read().preferences;
+      return (await store.read()).preferences;
     },
     async setPreference(key, value) {
-      change((user) => {
+      await store.change((user) => {
         user.preferences[key] = value;
       });
     },
 
     async searchNotes(query) {
       const terms = termsOf(query);
-      return Object.entries(read().notes)
+      return Object.entries((await store.read()).notes)
         .map(([path, note]): Note => ({ path, ...note }))
         .filter((note) => matches(`${note.path}\n${note.content}`, terms))
         .sort((a, b) => b.updatedAt - a.updatedAt);
     },
     async readNote(path) {
-      const note = read().notes[path];
+      const note = (await store.read()).notes[path];
       return note && { path, ...note };
     },
     async writeNote(path, content) {
       if (!path.trim()) throw new Error('A note needs a path, such as "sites/cleartrip".');
-      return change((user) => {
+      return store.change((user) => {
         const before = user.notes[path];
         // The same content again is the same note, so a repeated write does not count as a revision.
         const note = before?.content === content ? before : { content, revision: (before?.revision ?? 0) + 1, updatedAt: now() };
@@ -105,12 +178,10 @@ export function openUserMemory(opts: { dataDir: string; chatId: number; now?: ()
 
     async searchHistory(query) {
       const terms = termsOf(query);
-      if (terms.length === 0 || !existsSync(historyFile)) return [];
+      if (terms.length === 0) return [];
       const seen = new Map<SessionId, number>();
       const hits: HistoryHit[] = [];
-      for (const line of readFileSync(historyFile, 'utf8').split('\n')) {
-        const entry = parseLine(line);
-        if (!entry) continue;
+      for (const entry of await store.lines()) {
         const item = seen.get(entry.session) ?? 0;
         seen.set(entry.session, item + 1);
         if (matches(entry.text, terms)) hits.push({ session: entry.session, item, snippet: snippet(entry.text, terms) });
@@ -118,24 +189,21 @@ export function openUserMemory(opts: { dataDir: string; chatId: number; now?: ()
       return hits.reverse().slice(0, HISTORY_HITS);
     },
     async remember(session, item) {
-      mkdirSync(dir, { recursive: true });
-      const line: HistoryLine = { session, text: textOf(item), at: item.at };
-      // The line break goes first, so a line cut short by a crash never runs into the next one.
-      appendFileSync(historyFile, '\n' + JSON.stringify(line));
+      await store.append({ session, text: textOf(item), at: item.at });
     },
 
     async forget(target) {
-      change((user) => {
+      await store.change((user) => {
         if ('note' in target) delete user.notes[target.note];
         else delete user.preferences[target.preference];
       });
     },
 
     async nameQuestion() {
-      return read().nameQuestion;
+      return (await store.read()).nameQuestion;
     },
     async setNameQuestion(question) {
-      change((user) => {
+      await store.change((user) => {
         user.nameQuestion = question;
       });
     },

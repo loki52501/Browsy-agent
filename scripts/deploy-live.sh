@@ -38,11 +38,12 @@ fi
 # Stopping lets running tasks stop, browsers and machines close and the recorder flush (TimeoutStopSec in the unit).
 sudo systemctl stop "$UNIT"
 git checkout --quiet --detach "$commit"
-# CATScan's screens are a build output git does not keep: build them for this commit.
-(cd web && npm ci --silent --no-audit --no-fund && npm run --silent build) || {
+# The service's own packages (pg, optional: the Postgres stores) and CATScan's screens, a build output
+# git does not keep, for this commit.
+(npm ci --silent --omit=dev --no-audit --no-fund && cd web && npm ci --silent --no-audit --no-fund && npm run --silent build) || {
   echo "The screens did not build; going back to $previous." >&2
   git checkout --quiet --detach "$previous"
-  (cd web && npm ci --silent --no-audit --no-fund && npm run --silent build) || true
+  (npm ci --silent --omit=dev --no-audit --no-fund; cd web && npm ci --silent --no-audit --no-fund && npm run --silent build) || true
   sudo systemctl start "$UNIT"
   exit 1
 }

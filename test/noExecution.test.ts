@@ -49,7 +49,7 @@ test('src has no way to run text: eval, Function, node:vm, worker threads, dynam
     for (const match of text.matchAll(/\bimport\s*\(\s*([^)]*)\)/g)) {
       const arg = match[1]!.trim();
       if (/^(['"])[^'"`$]+\1$/.test(arg)) continue;
-      if (where === 'monitor/store/pg.ts' && arg === 'name' && /const name = 'pg';/.test(text)) continue;
+      if (where === 'postgres.ts' && arg === 'name' && /const name = 'pg';/.test(text)) continue;
       found.push(`${where}: dynamic import of ${arg}`);
     }
     for (const match of text.matchAll(/\b(spawn|spawnSync|execFile|execFileSync|fork)\s*\(\s*([^,)]*)/g)) childCalls.push(`${where}: ${match[1]}(${match[2]!.trim()}`);

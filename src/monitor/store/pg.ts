@@ -3,6 +3,7 @@
 // imported here alone, at run time, so nothing else in Browsy needs it. Writes are idempotent so a
 // retried batch never doubles a row: a span already stored is skipped, a payload is touched (a shared
 // prompt blob stays alive while calls use it), and metric points of the same name and minute add up.
+import { loadPg } from '../../postgres.ts';
 import type { MetricPoint, SpanLayer, SpanPayload, SpanRecord, SpanStatus, TraceSummary } from '../model.ts';
 import { decodeCursor, pageOf, type TelemetryStore, type WriteTelemetryInput } from './TelemetryStore.ts';
 
@@ -133,15 +134,7 @@ function lastPayloadById(payloads: WriteTelemetryInput['payloads']): WriteTeleme
 
 /** Connects, creates the tables if they are missing, and returns the store. */
 export async function createPgTelemetry(connectionString: string): Promise<TelemetryStore> {
-  // A variable, so the type checker does not look for `pg`: it is optional and may not be installed.
-  const name = 'pg';
-  let loaded: PgModule;
-  try {
-    loaded = (await import(name)) as PgModule;
-  } catch {
-    throw new Error('DATABASE_URL is set, so CATScan stores telemetry in Postgres, but the optional "pg" package is not installed. Run: npm install pg');
-  }
-  const pg = loaded.Pool ? loaded : (loaded.default ?? loaded);
+  const pg = await loadPg<PgModule>('CATScan stores telemetry');
   const pool = new pg.Pool({ connectionString });
   const query: Query = (text, values) => pool.query(text, values);
   await query(SCHEMA);

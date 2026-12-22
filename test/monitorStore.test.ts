@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 // The behaviour every telemetry store must show, ported from the CATS app's telemetryStore tests and run
 // against the memory store and the file store; plus the file store surviving a reopen, and the event-log tap.
 import assert from 'node:assert/strict';
@@ -244,7 +245,7 @@ const testDatabase = process.env.TEST_DATABASE_URL?.trim();
 if (testDatabase) telemetryContract('postgres', () => createPgTelemetry(testDatabase));
 
 describe('postgres store', () => {
-  test('says what to install when DATABASE_URL is set and the optional pg package is not', { skip: testDatabase ? 'pg is in use' : false }, async () => {
+  test('says what to install when DATABASE_URL is set and the optional pg package is not', { skip: testDatabase || existsSync('node_modules/pg') ? 'pg is installed' : false }, async () => {
     await assert.rejects(createPgTelemetry('postgres://127.0.0.1:1/none'), /npm install pg/);
   });
 });
