@@ -44,8 +44,10 @@ export async function fakeTelegram() {
   return {
     ...api,
     sent,
-    say(text: string) {
-      updates.push({ update_id: updates.length + 1, message: { message_id: updates.length + 1, chat: { id: CHAT }, text } });
+    /** A message from the person; with replyTo, a reply to the bot's message of that id. */
+    say(text: string, replyTo?: number) {
+      const reply = replyTo === undefined ? {} : { reply_to_message: { message_id: replyTo, chat: { id: CHAT } } };
+      updates.push({ update_id: updates.length + 1, message: { message_id: updates.length + 1, chat: { id: CHAT }, text, ...reply } });
       wake?.();
     },
     close: async () => {

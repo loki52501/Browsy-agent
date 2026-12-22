@@ -168,19 +168,17 @@ export function createGateway(deps: {
       control.deliver(task.id, text);
       return;
     }
-    await reply(
-      inbound,
-      `${task ? nameOf(task) : 'That task'}\nThis task has finished, so I did not pass that on. Send it as a new message in the main chat to start a new task.`,
-    );
+    // A reply to a task that has ended is a follow-up: a new task that carries the ended one's request and answer.
+    await createTask(inbound, text, task?.id);
   }
 
-  async function createTask(inbound: Inbound, request: string): Promise<void> {
+  async function createTask(inbound: Inbound, request: string, follows?: TaskId): Promise<void> {
     const title = await nameTask(request);
     const taskId = newId();
     const { kind, chatId } = inbound.channel;
     const chat: ChannelRef = { kind, chatId };
     ackReplyTo.set(taskId, inbound.messageId);
-    store.append({ type: 'task.created', taskId, title, request, channel: chat, model: { ...store.state().models.lead } });
+    store.append({ type: 'task.created', taskId, title, request, channel: chat, model: { ...store.state().models.lead }, ...(follows ? { follows } : {}) });
     const threadId = await channel.openThread(chatId, title || 'Browsy task').catch((err: unknown) => {
       console.error(`Could not open a thread for task ${taskId}:`, err);
       return undefined;

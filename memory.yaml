@@ -5,12 +5,14 @@
 # changed project files without updating this file.
 
 project: Browsy
-updated: 2026-12-22T11:00:00Z
+updated: 2026-12-22T15:00:00Z
 
 now:
-  task: Part 1, recipes in place of coded learned tools
-  step: Live service deployed at 0b5e0e4 (CATScan full). Blocker - live OpenAI key in browsy.env and models.json carries a trailing note (my env-copy script took the whole .env line; Node reads only the key), so OpenAI gives 401; live Anthropic base saved as https://api.anthropic.com/v1 gives 404. Owner to fix both in Settings (re-enter the key, empty the base) - my direct edit of the live files was refused by the permission classifier. Code fix 4822d55 (Anthropic base with /v1 accepted) committed, not pushed or deployed. Test computer tg-5 on smol may remain (cleanup refused).
+  task: A-F spec (titles, memory across tasks, speed, questions/queueing, search first, asking when vague) on browsy-build; order A,B,C,D,E,F; commit each part, push when all six done, do NOT deploy (owner runs deploy-live.sh)
+  step: A committed (c0999a8), item 9 save_responses (e0be920) and item 12 prices + Settings prices (c50e651) committed; B (chat record + past_tasks + follow-ups) built, suite running. C (items 10,11,13,14,15) and E (search) building in worktree agents. Then D, F, done-means runs
+  facts: live Anthropic key reaches 16 models incl. claude-opus-5-6, sonnet-5-6, haiku-5-5, fable-5-2; live OpenAI key 401. Chat record measured ~302 tokens after two short tasks, cap ~2,500
   started: 2026-12-22
+  live: at 08fc2ce; pay tool 1a2c88d not pushed; OpenAI key bad in browsy.env/models.json (owner to re-enter in Settings)
 
 next:
   - Try the real Telegram bot on the new service, and ClaudeModel live once the Anthropic limit resets (2027-01-01)

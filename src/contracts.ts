@@ -181,6 +181,8 @@ export type Task = {
   answer?: string;
   error?: string;
   liveViewUrl?: string;
+  /** The ended task this one follows up: a reply to it, carried with its request and answer. */
+  follows?: TaskId;
   createdAt: number;
   updatedAt: number;
 };
@@ -188,7 +190,7 @@ export type Task = {
 // ---------- events: the single source of truth ----------
 
 export type EventBody =
-  | { type: 'task.created'; taskId: TaskId; title: string; request: string; channel: ChannelRef; model: ModelChoice }
+  | { type: 'task.created'; taskId: TaskId; title: string; request: string; channel: ChannelRef; model: ModelChoice; follows?: TaskId }
   | { type: 'task.thread'; taskId: TaskId; threadId: number }
   | { type: 'task.started'; taskId: TaskId }
   | { type: 'task.message'; taskId: TaskId; text: string }

@@ -21,6 +21,10 @@ export type CrewOptions = {
   notes?: string;
   /** What the tool library's notes say about a site, given to a worker whose task names it. */
   siteNotes?: (site: string) => string[];
+  /** The chat so far, for the orchestrator alone: its last messages and recent tasks (see memory/chatRecord.ts). */
+  chat?: string;
+  /** Tools only this request's orchestrator has, such as past_tasks over its own chat. */
+  orchestratorTools?: Tool[];
 };
 
 /** The most browsers Notte has been seen to run side by side for one team (explore/imax). */
@@ -111,6 +115,8 @@ export function createCrew(opts: CrewOptions): BrowsyAgent {
   const { tools, model, telemetry } = opts;
   const atOnce = opts.atOnce ?? AT_ONCE;
   const instructions = (lines: string[]): string => [...lines, ...(opts.notes ? [opts.notes] : [])].join('\n');
+  // Only the orchestrator knows the chat: its agents get what it writes in their tasks.
+  const chat = opts.chat ? `\n${opts.chat}` : '';
   const computer = tools.forLevel('worker').some((tool) => tool.name === 'save_page');
   const worker = new SiteWorker(
     { name: 'worker', level: 'worker', instructions: instructions(computer ? [...WORKER, ...COMPUTER] : WORKER), model, tools: [...tools.forLevel('worker'), stuckTool()], team: { on: false } },
@@ -123,7 +129,7 @@ export function createCrew(opts: CrewOptions): BrowsyAgent {
     { telemetry, members: [worker] },
   );
   return new BrowsyAgent(
-    { name: 'orchestrator', level: 'orchestrator', instructions: instructions(ORCHESTRATOR), model, tools: tools.forLevel('orchestrator'), team: { on: true, atOnce } },
+    { name: 'orchestrator', level: 'orchestrator', instructions: instructions(ORCHESTRATOR) + chat, model, tools: [...tools.forLevel('orchestrator'), ...(opts.orchestratorTools ?? [])], team: { on: true, atOnce } },
     { telemetry, members: [subordinate, worker], ...(opts.outcome ? { outcome: opts.outcome } : {}) },
   );
 }

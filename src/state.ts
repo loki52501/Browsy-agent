@@ -37,6 +37,7 @@ export function reduce(state: State, event: Event): State {
           channel: { ...event.channel },
           status: 'queued',
           model: { ...event.model },
+          ...(event.follows ? { follows: event.follows } : {}),
           steps: 0,
           createdAt: event.ts,
           updatedAt: event.ts,

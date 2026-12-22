@@ -146,7 +146,7 @@ test('a reply to a task message steers that task', async () => {
   );
 });
 
-test('a reply to a finished task starts nothing and says the task is finished', async () => {
+test('a reply to a finished task starts a follow-up that carries it', async () => {
   const { store, gateway, sent, calls } = setup();
   await gateway.handle(says('find the cheapest laptop'));
   store.append({ type: 'task.started', taskId: 't1' as TaskId });
@@ -154,12 +154,13 @@ test('a reply to a finished task starts nothing and says the task is finished', 
   await until(() => sent.length === 2, 'the answer');
   assert.equal(sent[1]?.text, '$449 at shop.test');
 
-  const before = store.events().length;
   await gateway.handle(says('and a mouse?', { replyTo: sent[1]?.messageId }));
   assert.deepEqual(calls.deliver, []);
-  assert.deepEqual(calls.start, ['t1']);
-  assert.equal(store.events().length, before);
-  assert.match(sent[2]?.text ?? '', /^"find the cheapest laptop"\n.*finished/);
+  assert.deepEqual(calls.start, ['t1', 't2']);
+  const follow = store.state().tasks.get('t2' as TaskId);
+  assert.equal(follow?.request, 'and a mouse?');
+  assert.equal(follow?.follows, 't1');
+  assert.ok(!sent.some((s) => /finished, so I did not pass that on/.test(s.text)));
 });
 
 test('an unplaced message asks which task, and the number picked routes the original text', async () => {

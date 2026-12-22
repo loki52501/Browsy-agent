@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path';
 import { BrowsyAgent } from './agent/agent.ts';
 import { createCrew } from './agent/crew.ts';
 import { createOutcome, DEFAULT_RUBRIC } from './agent/outcome.ts';
+import { chatRecord, pastTasksTool } from './memory/chatRecord.ts';
 import { localChrome } from './browser/local.ts';
 import { notteBrowser } from './browser/notte.ts';
 import { askName } from './channels/nameQuestion.ts';
@@ -129,7 +130,16 @@ export async function startService(env: Record<string, string | undefined>, log:
     browser,
     // One orchestrator per request, on the model the task was created with; the judge model checks its answer.
     agent: (task) =>
-      createCrew({ tools, siteNotes, model: modelFor(task.model), outcome: createOutcome({ rubric: DEFAULT_RUBRIC, model: modelFor(store.state().models.judge) }), telemetry: monitor.telemetry }),
+      createCrew({
+        tools,
+        siteNotes,
+        model: modelFor(task.model),
+        outcome: createOutcome({ rubric: DEFAULT_RUBRIC, model: modelFor(store.state().models.judge) }),
+        telemetry: monitor.telemetry,
+        // What this chat said and did before, so a "resume" or a follow-up starts from what was found.
+        chat: chatRecord(store, task),
+        orchestratorTools: [pastTasksTool({ store, chatId: task.channel.chatId, searchHistory: (query) => userOf(task.channel.chatId).searchHistory(query) })],
+      }),
     telemetry: monitor.telemetry,
     ...(computers ? { computer: (task: Task) => computers.forRequest({ kind: 'user', user: `tg-${task.channel.chatId}` }) } : {}),
     // Links only the person may have (a live browser link, a payment approval) go to their own chat on the
