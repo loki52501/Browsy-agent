@@ -194,6 +194,8 @@ export type EventBody =
   | { type: 'task.thread'; taskId: TaskId; threadId: number }
   | { type: 'task.started'; taskId: TaskId }
   | { type: 'task.message'; taskId: TaskId; text: string }
+  /** A progress note to the person while the task runs: what it is doing or has found. */
+  | { type: 'task.update'; taskId: TaskId; text: string }
   /** `replyToApprove`: asked again because a yes came that was not a reply to the question; only a reply approves a stop. */
   | { type: 'task.asked'; taskId: TaskId; question: string; replyToApprove?: true }
   /** A message passed on to the task while its question stays open. */

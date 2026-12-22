@@ -704,3 +704,32 @@ test('ask_user never asks the person about cookies or a consent banner', async (
   const run = await ask.run({ question: 'Should I accept the cookie banner?' }, { level: 'worker' } as never);
   assert.equal(run.kind, 'error');
 });
+
+test('update_user sends a progress note at once, for the orchestrator only, and spaces notes out', async () => {
+  const { progressTool } = await import('../src/tools/progress.ts');
+  const sent: string[] = [];
+  let clock = 0;
+  const tool = progressTool({ send: (text) => sent.push(text), now: () => clock });
+  assert.deepEqual(tool.levels, ['orchestrator']);
+  assert.equal(tool.needsYes, false);
+  const ctx = { level: 'orchestrator' } as never;
+  assert.equal((await tool.run({ text: 'Started 3 agents: one per film.' }, ctx)).kind, 'ok');
+  clock = 10_000;
+  const early = await tool.run({ text: 'Too soon.' }, ctx);
+  assert.match(early.kind === 'ok' ? early.output : '', /Not sent/);
+  clock = 45_000;
+  await tool.run({ text: 'Dune 3 has back-row seats at 7:30 PM.' }, ctx);
+  assert.deepEqual(sent, ['Started 3 agents: one per film.', 'Dune 3 has back-row seats at 7:30 PM.']);
+});
+
+test('the instructions ask for missing form details once, as fields to fill in, and say to keep the person updated', async () => {
+  const { createCrew } = await import('../src/agent/crew.ts');
+  const { createRegistry } = await import('../src/tools/registry.ts');
+  const crew = createCrew({ tools: createRegistry([]), model: { name: 'm' } as never });
+  const orchestrator = (crew as unknown as { spec: { instructions: string } }).spec.instructions;
+  assert.match(orchestrator, /Keep the person updated while you work, with update_user/);
+  const members = (crew as unknown as { setup: { deps: { members: { spec: { name: string; instructions: string } }[] } } }).setup.deps.members;
+  const worker = members.find((m) => m.spec.name === 'worker')!.spec.instructions;
+  assert.match(worker, /ask for them once with ask_user: only the required fields, all in one message, each on its own line as "Field: "/);
+  assert.match(worker, /Never guess or invent such details\. Card details go through pay and passwords through hand_over/);
+});

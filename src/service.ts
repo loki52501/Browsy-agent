@@ -3,6 +3,7 @@ import { BrowsyAgent } from './agent/agent.ts';
 import { createCrew } from './agent/crew.ts';
 import { createOutcome, DEFAULT_RUBRIC } from './agent/outcome.ts';
 import { chatRecord, pastTasksTool, personRecord } from './memory/chatRecord.ts';
+import { progressTool } from './tools/progress.ts';
 import { localChrome } from './browser/local.ts';
 import { notteBrowser } from './browser/notte.ts';
 import { askName } from './channels/nameQuestion.ts';
@@ -181,7 +182,10 @@ export async function startService(env: Record<string, string | undefined>, log:
         telemetry: monitor.telemetry,
         // What this chat said and did before, so a "resume" or a follow-up starts from what was found.
         chat: [personRecord(profile, preferences), chatRecord(store, task)].filter(Boolean).join('\n'),
-        orchestratorTools: [pastTasksTool({ store, chatId: task.channel.chatId, searchHistory: (query) => user.searchHistory(query) })],
+        orchestratorTools: [
+          pastTasksTool({ store, chatId: task.channel.chatId, searchHistory: (query) => user.searchHistory(query) }),
+          progressTool({ send: (text) => void store.append({ type: 'task.update', taskId: task.id, text }) }),
+        ],
       });
     },
     telemetry: monitor.telemetry,

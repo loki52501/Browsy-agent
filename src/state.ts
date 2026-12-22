@@ -61,6 +61,8 @@ export function reduce(state: State, event: Event): State {
     case 'task.steered':
       // The message moved the task on, but its question is still open.
       return move(state, event, 'waiting_user');
+    case 'task.update':
+      return state;
     case 'task.message':
       // A message answers a waiting task; to a queued or running task it changes no status.
       return state.tasks.get(event.taskId)?.status === 'waiting_user' ? move(state, event, 'running') : state;

@@ -65,6 +65,8 @@ function outboundText(event: Event, task: Task, state: State): string | undefine
     }
     case 'browser.gone':
       return 'The browser closed while it waited for your answer. That step will be redone after you answer.';
+    case 'task.update':
+      return event.text;
     case 'task.done':
       return event.answer;
     case 'task.failed':
