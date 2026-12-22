@@ -156,7 +156,21 @@ const SHELL = page(
    </div>`,
 );
 
+// Results that come a moment after they are asked for, and a waiting room whose counter ticks while you wait.
+const LATER = page(
+  'Later',
+  `<p id="results">Searching</p>
+   <script>window.later = () => setTimeout(() => (document.getElementById('results').textContent = 'Results: 3 flights'), 300);</script>`,
+);
+const QUEUE = page(
+  'Queue',
+  `<h1>You are now in line</h1><p>Your estimated wait time is 2 minutes. <span id="tick">0</span></p>
+   <script>setInterval(() => (document.getElementById('tick').textContent = String(Date.now())), 300);</script>`,
+);
+
 const PAGES: Record<string, string> = {
+  '/later': LATER,
+  '/queue': QUEUE,
   '/shell': SHELL,
   '/overlap': OVERLAP,
   '/': HOME,

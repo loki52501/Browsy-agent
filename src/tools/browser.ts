@@ -373,12 +373,13 @@ const ACTIONS: { [K in ActionName]: Def<ActionArgs[K]> } = {
     },
   },
   wait: {
-    description: `Wait for the page to finish something, up to ${MAX_WAIT_S} seconds.`,
-    inputs: obj({ seconds: num('How long to wait.') }, ['seconds']),
+    description: `Wait for the page to finish something, up to ${MAX_WAIT_S} seconds. It returns as soon as the page has changed and settled; on a queue or waiting room page it waits the whole time.`,
+    inputs: obj({ seconds: num('The longest to wait.') }, ['seconds']),
     refine: ({ seconds }) => (seconds >= 0 ? undefined : 'wait needs a number of seconds, 0 or more.'),
-    async run({ seconds }, _touch, { ctx }) {
-      await abortableSleep(Math.min(seconds, MAX_WAIT_S) * 1000, ctx.signal);
-      return { line: seconds > MAX_WAIT_S ? `wait: ok. Waited the maximum of ${MAX_WAIT_S} seconds.` : `wait ${seconds} s: ok.` };
+    async run({ seconds }, _touch, { page, ctx }) {
+      // A stop ends the wait at once; the page's own wait runs out by itself.
+      const result = await Promise.race([call(page, { tool: 'wait', seconds }), abortableSleep(MAX_WAIT_S * 1000 + 1000, ctx.signal).then(() => undefined)]);
+      return { line: `wait ${seconds} s: ok.${result?.output ? ` ${result.output}` : ''}` };
     },
   },
   run_js: {

@@ -18,6 +18,11 @@ const NAV_TIMEOUT_MS = 15_000;
 const SETTLE_MS = 2000;
 const SETTLE_LOADING_MS = 10_000;
 const MAX_WAIT_S = 30;
+/** How often wait looks at the page, and how long the page must stay the same to count as quiet. */
+const WAIT_POLL_MS = 250;
+const WAIT_QUIET_MS = 500;
+/** What a waiting room says: there wait takes the whole time asked, since leaving early can lose the place. */
+const QUEUE_TEXT = /waiting room|you(?: are|'re|’re) (?:now )?in (?:the )?(?:line|queue)|your (?:place|position|number) in (?:the )?(?:line|queue)|queue-it|estimated wait(?:ing)? time|you are in a queue/i;
 const FIND_CAP = 20;
 const FIND_MAX = 500;
 /** How many times save_page scrolls to the end before it takes the page as it is, and the pause after each. */
@@ -471,7 +476,32 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; s
       },
       async wait({ seconds }) {
         if (!Number.isFinite(seconds) || seconds < 0) throw new ActFailure('bad_args', 'wait needs a number of seconds.');
-        await sleep(Math.min(seconds, MAX_WAIT_S) * 1000);
+        const tab = current;
+        const started = Date.now();
+        const end = started + Math.min(seconds, MAX_WAIT_S) * 1000;
+        // The page's address, text and size as one signature; unreadable mid-navigation, which counts as a change.
+        const look = (): Promise<{ sig: string; queue: boolean }> =>
+          evaluate(
+            `(() => { const t = document.body ? document.body.innerText : ''; let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return { sig: location.href + '|' + t.length + '|' + h + '|' + document.getElementsByTagName('*').length, queue: ${QUEUE_TEXT}.test(t) || /queue-it/i.test(location.host) }; })()`,
+          ).catch(() => ({ sig: '', queue: false }));
+        let { sig, queue } = await look();
+        let changed = false;
+        let sameSince = Date.now();
+        while (Date.now() < end) {
+          await sleep(Math.min(WAIT_POLL_MS, end - Date.now()));
+          const now = await look();
+          queue ||= now.queue;
+          if (now.sig !== sig) {
+            sig = now.sig;
+            changed = true;
+            sameSince = Date.now();
+          }
+          if (queue || !changed) continue;
+          // Quiet: the page has stayed the same for a moment and no request started during the wait is still young and open.
+          const busy = tab.loading || [...tab.inflight.values()].some((at) => at >= started && Date.now() - at < SETTLE_MS);
+          if (!busy && Date.now() - sameSince >= WAIT_QUIET_MS) return `The page changed and settled after ${((Date.now() - started) / 1000).toFixed(1)} s.`;
+        }
+        if (queue) return 'The page says it is a queue or waiting room, so the whole time was waited.';
         return seconds > MAX_WAIT_S ? `Waited the maximum of ${MAX_WAIT_S} seconds.` : undefined;
       },
       async run_js({ code }) {

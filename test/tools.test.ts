@@ -258,6 +258,27 @@ test('click: by ref it says what it did; by point it says what it hit; a stale r
   });
 });
 
+test('wait returns once the page has changed and settled, with the seconds asked as the ceiling; on a waiting room it waits the whole time', { skip }, async () => {
+  await onPage('/later', async (w) => {
+    const started = Date.now();
+    const waited = ok(await w.run('actions', { actions: [{ action: 'run_js', code: 'later()' }, { action: 'wait', seconds: 5 }] }));
+    const took = Date.now() - started;
+    assert.ok(took < 2500, `the wait ended after ${took} ms, well under the 5 s asked`);
+    assert.match(waited.output, /wait 5 s: ok\. The page changed and settled after \d+\.\d s\./);
+    assert.match(waited.output, /Results: 3 flights/);
+
+    const still = Date.now();
+    ok(await w.run('wait', { seconds: 1 }));
+    assert.ok(Date.now() - still >= 950, 'a page that does not change is waited on for the whole time');
+  });
+  await onPage('/queue', async (w) => {
+    const started = Date.now();
+    const waited = ok(await w.run('wait', { seconds: 2 }));
+    assert.ok(Date.now() - started >= 1950, 'a queue page is waited on in full, though it keeps changing');
+    assert.match(waited.output, /^wait 2 s: ok\. The page says it is a queue or waiting room, so the whole time was waited\./);
+  });
+});
+
 test('icon-only buttons have names: from an svg title, a title, the words in the markup, or the text beside them; a clickable block that is no button is listed', { skip }, async () => {
   await onPage('/', async (w) => {
     const page = ok(await w.run('read_page')).output;
