@@ -271,7 +271,7 @@ export type Item =
 
 // ---------- Tool ----------
 
-export type ToolFamily = 'browser' | 'team' | 'you' | 'reading' | 'learned' | 'code';
+export type ToolFamily = 'browser' | 'team' | 'you' | 'reading' | 'learned' | 'recipe' | 'code';
 /** Everywhere, one site (host), or a kind of site such as 'flights'. */
 export type ToolScope = { kind: 'everywhere' } | { kind: 'site'; host: string } | { kind: 'kind'; siteKind: string };
 
