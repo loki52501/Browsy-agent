@@ -9,7 +9,7 @@ updated: 2026-12-22T16:30:00Z
 
 now:
   task: A-F spec (titles, memory across tasks, speed, questions/queueing, search first, asking when vague) on browsy-build; order A,B,C,D,E,F; commit each part, push when all six done, do NOT deploy (owner runs deploy-live.sh)
-  step: Live at 0363903 (before a85fe24) - Postgres stores, recall by meaning (pgvector 1.0.0, text-embedding-3-large 3072, exact search), multi-user (owner-only /user add|remove, /users, /model; files per chat; panel chat picker; pay owner-only), history encryption ready but OFF on live (no BROWSY_HISTORY_KEY). Backups /home/admin/browsy-backups/20261222T153018Z and 20261222T154804Z. Backfill scripts/embed-backfill.ts NOT run (waits for owner go). Dream job design approved, build waits for go.
+  step: Live at 0363903. On browsy-build, not live yet - f8c9850 form details as fields + update_user progress notes; 36fc7e7 checkout buttons need no yes, plain yes approves the one open question, workers call pay not hand_over (suite 529/529). Building - vault logins (worktree agent): login fields asked in Telegram, reply straight to Notte vault (never event log/history/model/spans), Telegram message deleted after (owner: only these two safeguards, no others). Then deploy with the owner's conditions (suite+typecheck on pushed commit, no request in flight, backup data+dump, checks, roll back on failure). Backfill and dream job still wait for go.
   facts: live Anthropic key reaches 16 models incl. claude-opus-5-6, sonnet-5-6, haiku-5-5, fable-5-2; live OpenAI key 401. Chat record measured ~302 tokens after two short tasks, cap ~2,500
   started: 2026-12-22
   live: at 0363903; OpenAI key bad in browsy.env/models.json (owner to re-enter in Settings)
