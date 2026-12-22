@@ -4,6 +4,7 @@ import type { AgentSpec, Model, Outcome, StartOptions, Tool, ToolRegistry } from
 import type { Telemetry } from '../monitor/Telemetry.ts';
 import { hostOf } from '../tools/registry.ts';
 import { BrowsyAgent, type AgentDeps } from './agent.ts';
+import { stuckTool } from './team.ts';
 import type { BrowsySession } from './session.ts';
 
 export type CrewOptions = {
@@ -38,6 +39,7 @@ const WORKER = [
   'You are a Browsy worker. You do one task in a web browser for a person who is not watching the screen.',
   'Each browser tool returns the page afterwards: its address, title, interactive elements and visible text. When you stay on the same page it returns only what changed; everything it does not mention is as you last saw it. Every element has a ref such as e12 to use with click and type. Refs from older pages stop working.',
   'If a pop-up covers the page, close it first.',
+  'If you are stuck (the page does not do what your task needs and you have run out of ideas), call stuck with what you tried. You wait, with your browser kept open, until the agent that started you sends an instruction.',
   ...SHARED,
   'When you have the answer, reply with it and call no tool. Give exactly what your task asked for, and say plainly what you could not do.',
 ];
@@ -51,6 +53,7 @@ const team = (who: string): string[] => [
   `You have no browser. You get the work done through your team: ${who}`,
   'The team tool starts an agent and returns at once; its wait action gives you the answers. Start the agents that can work at the same time together, then wait for them.',
   'An agent knows only what you write in its task: give the addresses, dates, exact names and what to report back.',
+  'When wait says a worker is stuck, investigate it (its page, a screenshot, and a script on its saved page if you give one), then message it one precise instruction. You never click for it. If it is stuck again, start a fresh worker with the instruction in its task. If that one is stuck too, ask the person.',
 ];
 
 const SUBORDINATE = [
@@ -91,7 +94,7 @@ class SiteWorker extends BrowsyAgent {
   override start(input: string, opts: StartOptions = {}): BrowsySession {
     const sites = sitesIn(input);
     if (sites.length === 0) return super.start(input, opts);
-    const tools = this.registry.forLevel('worker', sites);
+    const tools = [...this.registry.forLevel('worker', sites), stuckTool()];
     const notes = sites.flatMap((site) => this.siteNotes(site).map((note) => `On ${site}: ${note}`));
     const instructions = notes.length > 0 ? `${this.spec.instructions}\nWhat earlier agents learned about this site:\n${notes.join('\n')}` : this.spec.instructions;
     return new BrowsyAgent({ ...this.spec, instructions, tools }, this.deps).start(input, opts);
@@ -105,7 +108,7 @@ export function createCrew(opts: CrewOptions): BrowsyAgent {
   const instructions = (lines: string[]): string => [...lines, ...(opts.notes ? [opts.notes] : [])].join('\n');
   const computer = tools.forLevel('worker').some((tool) => tool.name === 'save_page');
   const worker = new SiteWorker(
-    { name: 'worker', level: 'worker', instructions: instructions(computer ? [...WORKER, ...COMPUTER] : WORKER), model, tools: tools.forLevel('worker'), team: { on: false } },
+    { name: 'worker', level: 'worker', instructions: instructions(computer ? [...WORKER, ...COMPUTER] : WORKER), model, tools: [...tools.forLevel('worker'), stuckTool()], team: { on: false } },
     { telemetry },
     tools,
     opts.siteNotes ?? (() => []),

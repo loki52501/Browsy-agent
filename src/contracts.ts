@@ -419,8 +419,16 @@ export type SessionResult =
   | { kind: 'failed'; error: string }
   | { kind: 'stopped'; by: 'you' | 'stuck' };
 
+/**
+ * A worker's report that it is stuck. It is held, its browser kept open, until its parent sends it a
+ * message. `n` counts the worker's reports; `by` says whether it said so or the supervisor found it.
+ * `browser` is 'gone' when the browser closed while the worker was held.
+ */
+export type StuckReport = { what: string; tried: string; url: string; by: 'worker' | 'supervisor'; n: number; at: number; browser: 'open' | 'gone' | 'none' };
+
 export type SessionEvent =
   | { type: 'status'; session: SessionId; status: SessionStatus }
+  | { type: 'stuck'; session: SessionId; report: StuckReport }
   | { type: 'item'; session: SessionId; item: Item }
   | { type: 'child'; session: SessionId; child: SessionId; path: string }
   | { type: 'waiting'; session: SessionId; action: PendingAction }
@@ -449,6 +457,13 @@ export interface Session {
   items(): Item[];
   /** Resolves when the current turn ends. */
   result(): Promise<SessionResult>;
+  /** The report of a worker held because it is stuck; undefined when it is not held. */
+  stuck?(): StuckReport | undefined;
+  /**
+   * A look at a held worker's browser that changes nothing on the page: the page as the worker reads
+   * it, a screenshot, and the page's HTML as it stands (not scrolled), for a script.
+   */
+  look?(): Promise<{ page: string; image?: unknown; html?: string }>;
 }
 
 export type StartOptions = { parent?: Session; slug?: string; signal?: AbortSignal; browser?: BrowserProvider; computer?: AgentComputer };

@@ -9,7 +9,7 @@ updated: 2026-12-22T12:00:00Z
 
 now:
   task: Part 1, recipes in place of coded learned tools
-  step: Part 2 pieces 1-3 only (owner, 2026-12-22; 4-6 wait for the owner). Replay speed-up done (44.7 s -> 21.1 s). Next - show designs for pieces 1, 2, 3 and wait for approval; then build, then rerun the full Cleartrip request with a results-page time column.
+  step: Part 2 pieces 1-3 built (0d2c749 computer, dac3751 computer tools, piece 3 stuck worker); next the full Cleartrip rerun with the computer and recipes, then push. Pieces 4-6 wait for the owner.
   started: 2026-12-22
 
 next:
@@ -19,6 +19,9 @@ next:
   - Owner to decide: open a PR from browsy-build into main
 
 done:
+  - when: 2026-12-22
+    what: Part 2 pieces 1-3 - computer per owner on smol (lease, pause/resume, image scripts/computer-image.ts), save_page and run_script, recipe save_file/run_script steps with a fresh machine per test run, stuck worker held with browser kept alive, investigate (read-only), ladder message -> fresh worker -> ask the person enforced in the team tool
+    proof: test/computer.test.ts 8, test/computerTools.test.ts 6, test/stuck.test.ts 4; real smol (explore/smol/11-computer.ts) and Cleartrip (explore/flight/save.ts - 231 of 231 cards saved, 58 rows in window from one script); npm test 419/419
   - when: 2026-12-22
     what: Replay speed - real mouse moves capped at 6 per path and sent without awaiting each reply; settle waits only for requests started by the action; the replayer reuses the page read after each step's check; onStep timing hook
     proof: explore/flight/timing.ts on Cleartrip, no model - 44.7 s before (moves 19 s, settle 17 s at its 2 s cap with 3 never-ending requests) to 21.1 s after; npm test 400/400
@@ -116,6 +119,8 @@ blocked:
     needs: a key from the user's paid smol account
 
 decisions:
+  - (2026-12-22) Owner - Part 2 build of pieces 1-3 approved with changes - save_page saves the live document, scrolled to the end when the page builds as you scroll; password fields blank; files in /work/<session>/ deleted at request end; a live task waits at most 5 s for the machine, else an error and the ordinary way; span shows 200 chars, payload the full script; run_script 60 s hung check; a held stuck worker keeps its browser alive or the report says it has gone; computer scripts may be longer than 5 lines. Do not quote or ask about cost for this build.
+  - (2026-12-22) Measured - a paused smol machine does not hold the one running slot; resuming needs it (422); exec on paused is 409
   - (2026-12-22) Owner - click optional:true only for dismissing; the safety check refuses it on other kinds and on targets not named as a dismissal. choose (not a select) takes only elements new since the step that opened the list, name holding the value, nearest the box below first, else above; none -> stop naming the step
   - (2026-12-22) The success text is also looked for in field values (Cleartrip shows the chosen cities only in its boxes)
   - (2026-12-22) Owner - a single failed step the agent recovers from is not flagged; the monitor stays as it is

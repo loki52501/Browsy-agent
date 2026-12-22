@@ -32,6 +32,7 @@ import type {
   SessionResult,
   SessionStatus,
   AgentComputer,
+  StuckReport,
   StartOptions,
   StepRecord,
   TaskMemory,
@@ -44,6 +45,8 @@ import { siteOf } from '../monitor/model.ts';
 import { NOOP_TELEMETRY, type Telemetry } from '../monitor/Telemetry.ts';
 import { detect, effectOf, pageAnomaly, remedyFor, sigOf } from './detectors.ts';
 import { TeamRefusal, type TeamContext, type TeamHost } from './team.ts';
+import type { PageRead, PageSession } from '../browser/page.ts';
+import { renderPage } from '../tools/render.ts';
 
 export type AgentDeps = {
   /** Records each agent's task, turn and tool spans (CATScan). Absent: nothing is recorded. */
@@ -55,6 +58,8 @@ export type AgentDeps = {
   /** What the model reads back at each call. Absent: every item, compacted by the model near its context size. */
   memory?: () => TaskMemory;
   now?: () => number;
+  /** How often a worker held as stuck looks at its page to keep the browser alive. Default 4 minutes (Notte's idle limit is 30). */
+  keepAliveMs?: number;
 };
 
 /** An agent as its sessions use it: the spec, and the tools its level really gets. */
@@ -64,6 +69,8 @@ export type SessionSetup = { spec: AgentSpec; tools: Tool[]; deps: AgentDeps };
 const COOLDOWN_ACTIONS = 3;
 /** Detector warnings in a row, with no progress between them, that end the turn as stuck. */
 const STUCK_AFTER = 3;
+/** Notte closes a browser left idle for 30 minutes; a held worker looks at its page this often to keep it. */
+const KEEPALIVE_MS = 4 * 60_000;
 const STUCK: ReadonlySet<Anomaly['type']> = new Set(['loop', 'oscillation', 'error_streak', 'stall']);
 const PROGRESS: ReadonlySet<StepRecord['effect']> = new Set(['navigated', 'new_tab', 'changed']);
 /** A rough size: about four characters to a token. */
@@ -212,6 +219,9 @@ export class BrowsySession implements Session, TeamHost {
   private spent: Usage = { input: 0, output: 0, cached: 0, costUsd: 0, ms: 0 };
   private browser: BrowserSession | undefined;
   private page: Observation | undefined;
+  /** Set while this worker is held as stuck, waiting for its parent's message. */
+  private stuckReport: StuckReport | undefined;
+  private stuckCount = 0;
   private asked = 0;
   /** How many of this session's agents are running a turn, and the ones waiting for a place, first come first. */
   private places = 0;
@@ -314,6 +324,46 @@ export class BrowsySession implements Session, TeamHost {
 
   steered(signal: AbortSignal): Promise<void> {
     return this.inbox.length > 0 ? Promise.resolve() : untilAborted(this.mail.promise, signal);
+  }
+
+  stuck(): StuckReport | undefined {
+    return this.stuckReport;
+  }
+
+  async holdStuck(report: { what: string; tried: string; by: 'worker' | 'supervisor' }, signal: AbortSignal): Promise<boolean> {
+    if (!this.above) return false;
+    const held: StuckReport = { ...report, url: this.page?.url ?? '', n: ++this.stuckCount, at: this.now(), browser: this.browser ? 'open' : 'none' };
+    this.stuckReport = held;
+    this.emit({ type: 'stuck', session: this.id, report: held });
+    // While held, a look now and then keeps the browser from Notte's idle limit; a failed look means it has gone.
+    const keep = setInterval(() => {
+      const browser = this.browser;
+      if (!browser || held.browser === 'gone') return;
+      browser.observe().then(
+        (page) => void (this.page = page),
+        () => void (held.browser = 'gone'),
+      );
+    }, this.setup.deps.keepAliveMs ?? KEEPALIVE_MS);
+    try {
+      await this.telemetry.span({ kind: 'wait', name: 'stuck', attrs: { n: held.n, by: held.by } }, () => this.steered(signal));
+      return true;
+    } finally {
+      clearInterval(keep);
+      this.stuckReport = undefined;
+    }
+  }
+
+  async look(): Promise<{ page: string; image?: unknown; html?: string }> {
+    const browser = this.browser as PageSession | undefined;
+    if (!browser) return { page: 'This agent has no browser open.' };
+    const page = (await browser.observe()) as PageRead;
+    const shot = await browser.act({ tool: 'screenshot' }).catch(() => undefined);
+    const html = await browser.act({ tool: 'html' }).catch(() => undefined);
+    return {
+      page: renderPage(page),
+      ...(shot?.ok && shot.data ? { image: shot.data } : {}),
+      ...(html?.ok && html.data ? { html: (html.data as { html: string }).html } : {}),
+    };
   }
 
   /** The one place the tree's rules live: a child's place in it, or the reason it gets none. */
@@ -501,7 +551,15 @@ export class BrowsySession implements Session, TeamHost {
     }
     for (let n = 1, tries = 1; ; n++) {
       const step = await this.telemetry.span({ kind: 'turn', name: `turn ${n}`, attrs: { turn: n } }, () => this.step(turn));
-      if (step.kind === 'stuck') return { kind: 'stopped', by: 'stuck' };
+      if (step.kind === 'stuck') {
+        // A worker with a parent is held for its parent's instruction instead of ending; one without ends as before.
+        const tried = turn.records.slice(-6).map((r) => `${r.tool}${r.ok ? '' : ' (failed)'}, ${r.effect}`).join('; ');
+        if (await this.holdStuck({ what: 'The supervisor stopped me: my last steps changed nothing.', tried, by: 'supervisor' }, signal)) {
+          turn.strikes = 0;
+          continue;
+        }
+        return { kind: 'stopped', by: 'stuck' };
+      }
       if (step.kind === 'acted') continue;
       // A message that came while the answer was written or checked is read before the turn may end.
       const feedback = this.inbox.length > 0 ? undefined : await this.revision(turn, step.answer, tries++);
