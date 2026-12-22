@@ -85,10 +85,18 @@ export type ActResult =
   | { ok: true; output?: string }
   | { ok: false; errorClass: string; message: string };
 
+/** One picture of a live browser's page: a JPEG, base64. Never recorded. */
+export type ScreenFrame = { jpeg: string; width: number | null; height: number | null; at: number };
+
 export interface BrowserSession {
   readonly liveViewUrl?: string;
   /** The provider's id for this browser (a Notte session id): where its spans ran, and the handle to its replay. */
   readonly sessionId?: string;
+  /**
+   * Pictures of the page as it changes (CDP screencast), for CATScan's live view: view only, nothing
+   * goes back to the browser. Resolves with the function that stops it.
+   */
+  screencast?(onFrame: (frame: ScreenFrame) => void): Promise<() => Promise<void>>;
   observe(): Promise<Observation>;
   act(action: Action): Promise<ActResult>;
   close(): Promise<void>;

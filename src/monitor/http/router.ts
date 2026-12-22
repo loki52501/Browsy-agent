@@ -3,6 +3,8 @@
 // default the last 24 hours); lists page with ?cursor=&limit=. The shapes are in ../api.ts. This shell
 // parses the query, reads the store and hands the rows to the pure functions in ../aggregate.ts.
 // Ported from CATScan's Express router to node:http, Browsy having no dependencies.
+import type { LiveBrowsers } from '../liveBrowsers.ts';
+import type { ScreenFrame } from '../../contracts.ts';
 import { replayMeta, serveReplay } from '../replays.ts';
 import { linksOf } from '../links.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -38,6 +40,8 @@ export interface MonitorApiDeps {
   now?: () => number;
   /** Where browser replay videos are saved; absent: none are served. */
   replayDir?: string;
+  /** The browsers open now, for the live view; absent (a viewer over a folder): none. */
+  liveBrowsers?: LiveBrowsers;
 }
 
 /** Answers one request whose path starts with /monitor/api; `path` is the rest ("/traces"). */
@@ -284,6 +288,44 @@ export function createMonitorApi(deps: MonitorApiDeps): MonitorApi {
     });
   }
 
+  function watchBrowser(req: IncomingMessage, res: ServerResponse, sessionId: string): void {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+    const send = (event: unknown) => res.write(`data: ${JSON.stringify(event)}\n\n`);
+    // At most a few pictures a second reach a page: the newest one wins.
+    let pending: ScreenFrame | null = null;
+    let sentAt = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const flush = () => {
+      timer = null;
+      if (!pending) return;
+      sentAt = Date.now();
+      send({ type: 'frame', ...pending });
+      pending = null;
+    };
+    const stop = deps.liveBrowsers?.watch(
+      sessionId,
+      (frame) => {
+        pending = frame;
+        if (!timer) timer = setTimeout(flush, Math.max(0, 200 - (Date.now() - sentAt)));
+      },
+      () => {
+        send({ type: 'closed' });
+        res.end();
+      },
+    );
+    if (!stop) {
+      send({ type: 'closed' });
+      return void res.end();
+    }
+    const beat = setInterval(() => res.write(': keep-alive\n\n'), 15_000);
+    beat.unref?.();
+    req.on('close', () => {
+      stop();
+      clearInterval(beat);
+      if (timer) clearTimeout(timer);
+    });
+  }
+
   /** A model call's payload with its shared system prompt and tools put back in. */
   async function withBlobs(payload: SpanPayload | null): Promise<SpanPayload | null> {
     if (!payload || !payload.input || typeof payload.input !== 'object') return payload;
@@ -299,6 +341,9 @@ export function createMonitorApi(deps: MonitorApiDeps): MonitorApi {
     try {
       if (req.method !== 'GET') return json(res, 405, { error: 'The monitoring API only reads.' });
       if (path === '/live') return live(req, res, query);
+      // An open browser's page, live, as pictures over server-sent events: view only.
+      const watching = /^\/browsers\/([^/]+)\/live$/.exec(path);
+      if (watching) return watchBrowser(req, res, decodeURIComponent(watching[1] ?? ''));
       // A browser session's replay video, and when it starts, for the Trace screen's player.
       const replay = /^\/replays\/([^/]+)(\/meta)?$/.exec(path);
       if (replay) {

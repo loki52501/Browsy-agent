@@ -319,7 +319,7 @@ function AgentTable({ spans, selected }: { spans: SpanRecord[]; selected: string
                     <Tag>{ROLES[a.role].label}</Tag>
                   </td>
                   <td>
-                    <Status value={typeof s.attrs.outcome === "string" ? s.attrs.outcome : s.status} />
+                    <Status value={typeof s.attrs.outcome === "string" ? s.attrs.outcome : s.attrs.open === true ? "running" : s.status} />
                   </td>
                   <td className="num">{ms(s.durationMs)}</td>
                   <td title={Object.entries(a.layerMs).filter(([, v]) => v > 0).map(([l, v]) => `${LAYERS[l as keyof typeof LAYERS].label} ${ms(v)}`).join(", ")}>

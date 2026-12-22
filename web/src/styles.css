@@ -383,3 +383,11 @@ hr.rule { border: 0; border-top: 1px solid var(--rule-soft); margin: 12px 0; }
 .btn.primary:hover { background: var(--graphite); }
 .lane-label .name { flex: none; }
 .lane-label .agent { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* The live view of an open browser. */
+.live-view { margin: 0; }
+.live-view img { width: 100%; display: block; border-radius: 3px; border: 1px solid var(--rule-soft); background: #fff; }
+.live-view figcaption { font-size: 12px; color: var(--graphite); margin-top: 4px; display: flex; align-items: center; gap: 6px; }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--brick); animation: live-pulse 1.4s ease-in-out infinite; }
+@keyframes live-pulse { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }

@@ -522,7 +522,7 @@ export class BrowsySession implements Session, TeamHost {
 
   private async runTurn(turn: LiveTurn): Promise<void> {
     const { spec } = this.setup;
-    const start = { kind: 'task' as const, name: this.path.slice(this.path.lastIndexOf('/') + 1), agent: this.path, taskId: this.id, attrs: { model: spec.model.name, path: this.path, job: spec.name } };
+    const start = { kind: 'task' as const, name: this.path.slice(this.path.lastIndexOf('/') + 1), agent: this.path, taskId: this.id, attrs: { model: spec.model.name, path: this.path, job: spec.name, role: this.level } };
     // A turn that was cancelled while it waited holds no place, and ends below without doing anything.
     const placed = this.above ? await this.above.takePlace(turn.abort.signal).then(() => true, () => false) : false;
     try {

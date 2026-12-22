@@ -69,10 +69,12 @@ export function Replay(props: { sessionId: string; spans: SpanRecord[]; selected
             aria-label={`Replay of browser ${sessionId.slice(0, 8)}`}
             onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)}
           />
+        ) : !closed && meta !== undefined ? (
+          <LiveView sessionId={sessionId} />
         ) : (
           <div className="state">
-            <h3>{meta === undefined ? "Looking for the replay…" : closed ? "The replay is not saved yet" : "The browser is still open"}</h3>
-            <p className="muted">{closed ? "Notte has the video ready about 30 seconds after the browser closes; it shows here then." : "Its replay is saved when it closes. There is no view-only live stream from Notte to show meanwhile."}</p>
+            <h3>{meta === undefined ? "Looking for the replay…" : "The replay is not saved yet"}</h3>
+            <p className="muted">Notte has the video ready about 30 seconds after the browser closes; it shows here then.</p>
           </div>
         )}
       </div>
@@ -100,5 +102,51 @@ export function Replay(props: { sessionId: string; spans: SpanRecord[]; selected
         ))}
       </ol>
     </div>
+  );
+}
+
+/**
+ * The browser's page live, while it is open: pictures the service takes over its own connection to
+ * the browser (a CDP screencast) and passes on. View only: nothing here reaches the browser.
+ */
+function LiveView({ sessionId }: { sessionId: string }) {
+  const [frame, setFrame] = useState<{ jpeg: string; at: number } | null>(null);
+  const [ended, setEnded] = useState(false);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const source = new EventSource(`/monitor/api/browsers/${encodeURIComponent(sessionId)}/live`);
+    source.onmessage = (m) => {
+      let event: { type?: string; jpeg?: string; at?: number } | null = null;
+      try {
+        event = JSON.parse(m.data);
+      } catch {
+        return;
+      }
+      if (event?.type === "frame" && typeof event.jpeg === "string") setFrame({ jpeg: event.jpeg, at: event.at ?? Date.now() });
+      if (event?.type === "closed") {
+        setEnded(true);
+        source.close();
+      }
+    };
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => {
+      source.close();
+      clearInterval(t);
+    };
+  }, [sessionId]);
+  if (ended && !frame)
+    return (
+      <div className="state">
+        <h3>The browser is not open here</h3>
+        <p className="muted">It closed, or it runs in another process. Its replay is saved when it closes.</p>
+      </div>
+    );
+  return (
+    <figure className="live-view" aria-label={`Live view of browser ${sessionId.slice(0, 8)}`}>
+      {frame ? <img src={`data:image/jpeg;base64,${frame.jpeg}`} alt={`The page in browser ${sessionId.slice(0, 8)}, live`} /> : <div className="state"><p className="muted">Waiting for the first picture…</p></div>}
+      <figcaption>
+        <span className="live-dot" aria-hidden="true" /> {ended ? "closed" : "live"}, view only{frame ? `, updated ${Math.max(0, Math.round((Date.now() - frame.at) / 1000))} s ago` : ""}
+      </figcaption>
+    </figure>
   );
 }

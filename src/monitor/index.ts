@@ -2,6 +2,7 @@
 // per-trace summaries, the gauges and the clean-up, plus the wrappers put around the model router,
 // the browser, the channel and the event log. With MONITOR=off nothing is wrapped and everything
 // gets the no-op telemetry.
+import { LiveBrowsers } from './liveBrowsers.ts';
 import { replayDirOf } from './replays.ts';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -162,6 +163,8 @@ export async function createMonitor(opts: MonitorOptions): Promise<Monitor> {
   const codeVersion = opts.codeVersion ?? readCodeVersion(process.cwd());
   const metrics = new MetricBuffer();
   const hub = new LiveHub();
+  /** The browsers open now, for the Trace screen's live view. */
+  const liveBrowsers = new LiveBrowsers();
   const startedAt = Date.now();
   metrics.add('monitor.started', 1, 1);
   const listeners = new Set<(span: SpanRecord) => void>();
@@ -223,7 +226,7 @@ export async function createMonitor(opts: MonitorOptions): Promise<Monitor> {
     store,
     router: (inner) => traceRouter(inner, tracer),
     model: (inner, providerId) => traceModel(inner, tracer, providerId),
-    browser: (inner, attrs) => traceBrowser(inner, tracer, attrs),
+    browser: (inner, attrs) => traceBrowser(inner, tracer, attrs, { live: liveBrowsers }),
     channel: (inner) => traceChannel(inner, tracer),
     inbound: (handler, events) => traceInbound(handler, tracer, events),
     events: (inner) => traceEventStore(inner, tracer),
@@ -237,6 +240,7 @@ export async function createMonitor(opts: MonitorOptions): Promise<Monitor> {
       recorder: () => ({ queued: recorder.queued, dropped: recorder.dropped }),
       taskOf: opts.taskOf,
       replayDir: replayDirOf(opts.env, opts.dataDir),
+      liveBrowsers,
     }),
     onSpan(listener) {
       listeners.add(listener);

@@ -246,7 +246,8 @@ export class Tracer implements Telemetry {
     const level = start.kind === 'task' ? (parent ? (ctx?.level ?? 0) : 0) + 1 : (ctx?.level ?? 0);
     const rec = this.newRecord(start, trace, parent, start.agent ?? ctx?.agent ?? 'system', start.phase ?? ctx?.phase ?? 'answer', this.now());
     if (start.kind === 'task') {
-      Object.assign(rec.attrs, { role: roleAt(level), level }, start.taskId ? { taskId: start.taskId } : {});
+      // The role an agent gives itself (a worker two levels down) wins over the one its depth suggests.
+      Object.assign(rec.attrs, { role: typeof rec.attrs.role === 'string' ? rec.attrs.role : roleAt(level), level }, start.taskId ? { taskId: start.taskId } : {});
       if (!parent) Object.assign(rec.attrs, this.stamp());
     }
     const span: OpenSpan = { rec, trace, parent, level, minMs: start.minMs ?? 0, children: [], storeMs: 0, storeCalls: 0, payload: null, events: [], ended: false };

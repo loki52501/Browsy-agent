@@ -1,7 +1,7 @@
 import { aimWithin, pagePointer, pathBetween, travelMs } from './pointer.ts';
 import type { Point, PointerStyle } from './pointer.ts';
 import { createHash } from 'node:crypto';
-import type { Observation, PageElement } from '../contracts.ts';
+import type { Observation, PageElement, ScreenFrame } from '../contracts.ts';
 import { CdpError, connectCdp } from './cdp.ts';
 import type { CdpClient } from './cdp.ts';
 import { pageClearRest, pageFind, pageHtml, pageLib, pageObserve, pagePoint, pageSelectContents, pageSelectOption, pageSetFiles, pageSetValue, pageText, pageTouch } from './inpage.ts';
@@ -608,6 +608,20 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; s
         }
       },
 
+      async screencast(onFrame: (frame: ScreenFrame) => void) {
+        // The tab the agent is on now; frames are acknowledged so the browser keeps sending them.
+        const tab = current;
+        const off = cdp.on('Page.screencastFrame', (p, from) => {
+          if (from !== tab.sessionId) return;
+          void cdp.send('Page.screencastFrameAck', { sessionId: p.sessionId }, tab.sessionId).catch(() => undefined);
+          onFrame({ jpeg: String(p.data), width: p.metadata?.deviceWidth ?? null, height: p.metadata?.deviceHeight ?? null, at: Date.now() });
+        });
+        await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 55, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 }, tab.sessionId);
+        return async () => {
+          off();
+          await cdp.send('Page.stopScreencast', {}, tab.sessionId).catch(() => undefined);
+        };
+      },
       async act(action: PageAction): Promise<PageResult<any>> {
         actStarted = Date.now();
         try {
