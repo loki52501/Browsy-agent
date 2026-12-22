@@ -9,7 +9,7 @@ updated: 2026-12-22T12:00:00Z
 
 now:
   task: Part 1, recipes in place of coded learned tools
-  step: Live setup ready, NOT started (owner says start). Live checkout /home/admin/browsy-live/app at 167c967, data /home/admin/browsy-live/data, env /home/admin/browsy-live/browsy.env (600), unit /etc/systemd/system/browsy.service installed and verified, disabled and inactive; Tailscale 8443 -> 127.0.0.1:4317. On start - sudo systemctl enable --now browsy. Pieces 4-6 wait for the owner.
+  step: CATScan full-fledged built and checked in a real browser through Tailscale on a test service (port 9443 -> 4319, fake test chat, repeating Cleartrip request); live, machine lanes, model/tool calls, what went where, Notte replay in step, CDP screencast live view (owner chose b), Settings with Telegram-confirmed key changes. Live service on 8443 still at 167c967 (not deployed). Remove the 9443 serve port and stop the demo when the owner is done.
   started: 2026-12-22
 
 next:
@@ -19,6 +19,9 @@ next:
   - Owner to decide: open a PR from browsy-build into main
 
 done:
+  - when: 2026-12-22
+    what: CATScan full-fledged - start records make a running request visible (service and panel.ts); attrs.where lanes per machine; tool span callId and model toolCalls links; what-went-where links in the span panel; recipe step spans; Notte replay saved (BROWSY_REPLAY_DIR, retention MONITOR_REPLAY_DAYS) and played in step; CDP screencast live view; Settings (BROWSY_MODELS_FILE mode 600, key change applied after a Telegram yes); span records scrubbed; Notte viewer link no longer kept
+    proof: real browser through Tailscale on the test service - request appeared running with no refresh, Trace grew 22 to 40 rows live, lanes service/gpt-5.5/gpt-5.4-mini/Notte/smol, replay click at 49.5 s jumped and highlighted, live view frames changing; light and dark; npm test 439/439
   - when: 2026-12-22
     what: Live readiness - restart marks running tasks stopped and tells the person once; console and outgoing Telegram scrubbed of keys, the bot token and Notte links; shared lease folder; live in-flight marker; clean SIGTERM stop; scripts/deploy-live.sh with rollback
     proof: test/restart.test.ts (kill mid-task, restart), test/redact.test.ts (service process with echoed key and token), test/stop.test.ts (SIGTERM mid-task - task stopped, Chrome gone, span flushed, exit 0); deploy-live.sh refused an unknown and an unpushed commit; npm test 429/429
@@ -128,6 +131,7 @@ blocked:
     needs: a key from the user's paid smol account
 
 decisions:
+  - (2026-12-22) Owner - live browser view by CDP screencast (option b): view only, frames never recorded, Notte viewer link never used. Notte share tokens open no embeddable viewer (measured)
   - (2026-12-22) Owner - live service runs from its own checkout and data folder with the real bot; test runs use fake tokens and throwaway folders and never run recipe tests or tool jobs while it has a request in flight (smol - shared lease ~/.browsy/lease; Notte - ~/.browsy/live/inflight marker; bot - real token only in the live env file, removed from the dev .env). BROWSY_WATCH off for the first run. Judge openai:gpt-5.4-mini; no Anthropic key in the live env. Retention spans 30 days, payloads 14. Funnel on 443 (other app) left alone.
   - (2026-12-22) Akasa QP 1375 (11:10, Rs 8,762) lands at Jewar (DXN), not DEL: the worker's script dropped it rightly with 'New Delhi' in dest
   - (2026-12-22) Owner - Part 2 build of pieces 1-3 approved with changes - save_page saves the live document, scrolled to the end when the page builds as you scroll; password fields blank; files in /work/<session>/ deleted at request end; a live task waits at most 5 s for the machine, else an error and the ordinary way; span shows 200 chars, payload the full script; run_script 60 s hung check; a held stuck worker keeps its browser alive or the report says it has gone; computer scripts may be longer than 5 lines. Do not quote or ask about cost for this build.

@@ -38,11 +38,20 @@ const service = await startService(
 console.log(`data folder ${dataDir}`);
 const go = process.env.GO_FILE ?? '/tmp/claude-1000/s/426962601080/scratchpad/go';
 while (!existsSync(go)) await new Promise((resolve) => setTimeout(resolve, 500));
-telegram.say(request);
-await until(() => telegram.sent.length >= 1, 'the name question', 60_000);
-telegram.say('Sam');
-await until(() => telegram.sent.length >= 4, 'the answer', 900_000).catch(() => undefined);
-await service.idle();
-console.log('ANSWER:', telegram.sent.at(-1));
+// DEMO_REPEAT runs the request that many times, a minute apart, so someone opening the panel later still catches one running.
+const repeat = Math.max(1, Number(process.env.DEMO_REPEAT ?? 1));
+const busy = () => [...service.store.state().tasks.values()].some((t) => !['done', 'failed', 'stopped'].includes(t.status));
+for (let n = 1; n <= repeat; n++) {
+  const tasks = service.store.state().tasks.size;
+  telegram.say(request);
+  if (n === 1) {
+    await until(() => telegram.sent.length >= 1, 'the name question', 60_000);
+    telegram.say('Sam');
+  }
+  await until(() => service.store.state().tasks.size > tasks, 'the task', 120_000).catch(() => undefined);
+  await until(() => !busy(), 'the answer', 900_000).catch(() => undefined);
+  console.log(`run ${n} of ${repeat} done at ${new Date().toISOString()}: ${String(telegram.sent.at(-1)).slice(0, 120).replace(/\n/g, ' ')}`);
+  if (n < repeat) await new Promise((resolve) => setTimeout(resolve, 60_000));
+}
 console.log('sent:', telegram.sent.length);
 await new Promise(() => undefined);

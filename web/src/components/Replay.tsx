@@ -145,7 +145,7 @@ function LiveView({ sessionId }: { sessionId: string }) {
     <figure className="live-view" aria-label={`Live view of browser ${sessionId.slice(0, 8)}`}>
       {frame ? <img src={`data:image/jpeg;base64,${frame.jpeg}`} alt={`The page in browser ${sessionId.slice(0, 8)}, live`} /> : <div className="state"><p className="muted">Waiting for the first picture…</p></div>}
       <figcaption>
-        <span className="live-dot" aria-hidden="true" /> {ended ? "closed" : "live"}, view only{frame ? `, updated ${Math.max(0, Math.round((Date.now() - frame.at) / 1000))} s ago` : ""}
+        <span className="live-view-dot" aria-hidden="true" /> {ended ? "closed" : "live"}, view only{frame ? `, updated ${Math.max(0, Math.round((Date.now() - frame.at) / 1000))} s ago` : ""}
       </figcaption>
     </figure>
   );
