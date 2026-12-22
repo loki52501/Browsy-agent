@@ -168,7 +168,21 @@ const QUEUE = page(
    <script>setInterval(() => (document.getElementById('tick').textContent = String(Date.now())), 300);</script>`,
 );
 
+// Controls a script renders again as new elements, as a framework does: one Book button, two Add buttons.
+const RERENDER = page(
+  'Rerender',
+  `<p id="status">Nothing yet</p><div id="one"></div><div id="two"></div>
+   <script>
+     window.rerender = () => {
+       document.getElementById('one').innerHTML = '<button onclick="document.getElementById(\\'status\\').textContent = \\'booked\\'">Book</button>';
+       document.getElementById('two').innerHTML = '<button>Add</button> <button>Add</button>';
+     };
+     rerender();
+   </script>`,
+);
+
 const PAGES: Record<string, string> = {
+  '/rerender': RERENDER,
   '/later': LATER,
   '/queue': QUEUE,
   '/shell': SHELL,

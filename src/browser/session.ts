@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import type { Observation, PageElement, ScreenFrame } from '../contracts.ts';
 import { CdpError, connectCdp } from './cdp.ts';
 import type { CdpClient } from './cdp.ts';
-import { pageClearRest, pageFind, pageHtml, pageLib, pageObserve, pagePoint, pageSelectContents, pageSelectOption, pageSetFiles, pageSetValue, pageText, pageTouch } from './inpage.ts';
+import { pageClearRest, pageFind, pageHtml, pageLib, pageObserve, pagePoint, pageRefind, pageSelectContents, pageSelectOption, pageSetFiles, pageSetValue, pageText, pageTouch } from './inpage.ts';
 import type { PageLib } from './inpage.ts';
 import { parseKeys } from './keys.ts';
 import type { KeyPress } from './keys.ts';
@@ -253,13 +253,31 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; s
       return reply.value as T;
     };
 
+    /** What each ref was when the page was last read with it: the role, name and site to find it again by. */
+    const known = new Map<string, { role: string; name: string; host: string | null }>();
+    const learn = (url: string, found: { ref: string; role: string; name: string }[]): void => {
+      for (const { ref, role, name } of found) if (role !== 'text') known.set(ref, { role, name, host: hostIn(url) });
+    };
+
+    const lookup = async (ref: string): Promise<string | undefined> => {
+      const reply = await send('Runtime.evaluate', { expression: `document.querySelector('[data-browsy-ref="${ref}"]')`, objectGroup: 'browsy' });
+      return reply.exceptionDetails ? undefined : reply.result?.objectId;
+    };
+
+    /**
+     * The element of a ref. A page that renders an element again (or loads again) makes a new element without
+     * the ref; then the ref goes to the one control on the same site with the role and name it was read with.
+     */
     const resolveRef = async (ref: string): Promise<string> => {
       if (!/^e\d+$/.test(ref)) throw new ActFailure('bad_args', `"${ref}" is not an element ref. Use a ref like e12 from the latest page.`);
-      const reply = await send('Runtime.evaluate', { expression: `document.querySelector('[data-browsy-ref="${ref}"]')`, objectGroup: 'browsy' });
-      if (reply.exceptionDetails || !reply.result?.objectId) {
-        throw new ActFailure('stale_ref', `Element ${ref} is no longer on the page. Use a ref from the latest page.`);
-      }
-      return reply.result.objectId;
+      const objectId = await lookup(ref);
+      if (objectId) return objectId;
+      const was = known.get(ref);
+      const matches = was ? await inPage(pageRefind, ref, was.role, was.name, was.host) : 0;
+      const again = matches === 1 ? await lookup(ref) : undefined;
+      if (again) return again;
+      const many = was && matches > 1 ? `, and ${matches} elements on it now are ${was.role} "${was.name}"` : '';
+      throw new ActFailure('stale_ref', `Element ${ref} is no longer on the page${many}. Use a ref from the latest page.`);
     };
 
     const callOn = async <T>(objectId: string, fn: (...args: any[]) => T, args: unknown[] = []): Promise<T> => {
@@ -568,7 +586,9 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; s
       },
       async find({ query, cap }) {
         if (!query.trim()) throw new ActFailure('bad_args', 'find needs words to look for.');
-        return { data: await inPage(pageFind, query, Math.min(Math.max(cap ?? FIND_CAP, 1), FIND_MAX)) };
+        const found = await inPage(pageFind, query, Math.min(Math.max(cap ?? FIND_CAP, 1), FIND_MAX));
+        learn(String(await evaluate('location.href')), found.found);
+        return { data: found };
       },
       async html({ scrollToEnd }) {
         let scrolls = 0;
@@ -666,6 +686,7 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; s
           try {
             const raw = await inPage(pageObserve, TEXT_CAP, ELEMENT_CAP);
             const elements: PageElement[] = raw.elements;
+            learn(raw.url, elements);
             const page: Observation = {
               url: raw.url,
               title: raw.title,

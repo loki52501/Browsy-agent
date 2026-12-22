@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import type { BrowserSession, Level, SessionId, Tool, ToolContext, ToolResult } from '../src/contracts.ts';
 import { findChrome, localChrome } from '../src/browser/local.ts';
+import type { PageSession } from '../src/browser/page.ts';
 import { NOOP_TELEMETRY } from '../src/monitor/Telemetry.ts';
 import { traceBrowser } from '../src/monitor/taps/browser.ts';
 import { coreRegistry, createRegistry } from '../src/tools/index.ts';
@@ -276,6 +277,19 @@ test('wait returns once the page has changed and settled, with the seconds asked
     const waited = ok(await w.run('wait', { seconds: 2 }));
     assert.ok(Date.now() - started >= 1950, 'a queue page is waited on in full, though it keeps changing');
     assert.match(waited.output, /^wait 2 s: ok\. The page says it is a queue or waiting room, so the whole time was waited\./);
+  });
+});
+
+test('a click on a ref whose element the page rendered again finds it by role and name; with two such elements it still fails', { skip }, async () => {
+  await onPage('/rerender', async (w) => {
+    const book = await w.ref('button', 'Book');
+    const add = await w.ref('button', 'Add');
+    assert.deepEqual(await (w.browser as PageSession).act({ tool: 'run_js', code: 'rerender()' }), { ok: true, output: 'undefined' });
+    const clicked = ok(await w.run('click', { ref: book }));
+    assert.match(clicked.output, new RegExp(`^click ${book} \\(button "Book"\\): ok\\.`));
+    assert.equal(await w.text('status'), 'booked');
+    const two = failed(await w.run('click', { ref: add }), 'stale_ref');
+    assert.match(two.message, new RegExp(`^click ${add}: failed \\(stale_ref\\): Element ${add} is no longer on the page, and 2 elements on it now are button "Add"\\.`));
   });
 });
 

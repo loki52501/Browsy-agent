@@ -391,6 +391,18 @@ export function pageTouch(lib: PageLib, ref: string | null, at: { x: number; y: 
   };
 }
 
+/**
+ * Gives `ref` to the one visible control on `host` with this role and name: the element the ref was on is
+ * gone, most often because the page rendered it again as a new element. Returns how many controls match,
+ * or -1 when the page is on another site.
+ */
+export function pageRefind(lib: PageLib, ref: string, role: string, name: string, host: string | null) {
+  if (location.hostname !== host) return -1;
+  const matches = lib.controls().filter((el) => lib.roleOf(el) === role && lib.nameOf(el) === name);
+  if (matches.length === 1) matches[0]!.setAttribute('data-browsy-ref', ref);
+  return matches.length;
+}
+
 /** Controls and pieces of text that hold every word of `query`, best first. Each gets a ref. */
 export function pageFind(lib: PageLib, query: string, cap: number) {
   const phrase = query.toLowerCase().replace(/\s+/g, ' ').trim();
