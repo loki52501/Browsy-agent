@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createCrew } from '../src/agent/crew.ts';
 import type { FinishedTurn } from '../src/contracts.ts';
+import { siteNotesFrom } from '../src/recipes/notes.ts';
 import { coreRegistry } from '../src/tools/index.ts';
 import { call, fakeBrowser, outputs, say, scriptedBy } from './agentKit.ts';
 
@@ -70,4 +71,16 @@ test('BROWSY_WORKER_MODEL: workers run on the worker model; the fresh worker aft
   assert.deepEqual(Object.keys(cheap.requests), ['Search A'], 'the first worker ran on the worker model');
   assert.equal(cheap.requests['Search A']?.length, 2);
   assert.deepEqual(Object.keys(lead.requests).sort(), ['Find kettles', 'Search B'], 'the fresh worker ran on the lead model');
+});
+
+test('a worker sent to amctheatres.com is told it queues automated browsers and to use another source for showtimes first', async () => {
+  const model = scriptedBy({
+    'Showtimes': [() => team('start', { agent: 'worker', name: 'amc', task: 'Showtimes for Dune at https://www.amctheatres.com/movie-theatres/x' }), () => team('wait'), () => say('7 pm')],
+    'Showtimes for Dune at https://www.amctheatres.com/movie-theatres/x': [() => say('7 pm')],
+  });
+  const crew = createCrew({ tools: coreRegistry({ filesDir: '/nonexistent' }), model, siteNotes: siteNotesFrom(() => []) });
+  await crew.start('Showtimes', { browser: fakeBrowser().provider }).result();
+  const instructions = model.requests['Showtimes for Dune at https://www.amctheatres.com/movie-theatres/x']?.[0]?.instructions ?? '';
+  assert.match(instructions, /On amctheatres\.com: It puts automated browsers in a queue or a "verify you are human" check\. For showtimes, use another source first/);
+  assert.doesNotMatch(model.requests['Showtimes']?.[0]?.instructions ?? '', /amctheatres/, 'the orchestrator is not told');
 });

@@ -26,7 +26,6 @@ import { openStore } from './store.ts';
 import { coreTools } from './tools/index.ts';
 import { openBaselines } from './watch/baseline.ts';
 import { createFixer, FIXER_INSTRUCTIONS, FIXER_OUTPUT } from './watch/fixer.ts';
-import { siteKey } from './recipes/check.ts';
 import { createRedactor } from './redact.ts';
 import { replayDirOf } from './monitor/replays.ts';
 import { bookRouter, openEndpointBook } from './settings/endpoints.ts';
@@ -36,6 +35,7 @@ import { sharedLease } from './computer/fileLease.ts';
 import { markInFlight } from './live.ts';
 import { smolClient } from './jobs/smol.ts';
 import { openRecipeLibrary } from './recipes/library.ts';
+import { siteNotesFrom } from './recipes/notes.ts';
 import { useRecipeTool } from './recipes/tool.ts';
 import { createRegistry } from './tools/registry.ts';
 import { createWatchMonitor } from './watch/monitor.ts';
@@ -118,7 +118,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   const tools = createRegistry(coreTools({ filesDir, computer: computers !== undefined, telemetry: monitor.telemetry }), {
     recipeTool: (sites) => useRecipeTool(sites.flatMap((site) => library.recipesFor(site)), { record: (id, passed) => library.record(id, passed), telemetry: monitor.telemetry }),
   });
-  const siteNotes = (site: string): string[] => library.notes().filter((note) => siteKey(note.site) === siteKey(site)).map((note) => note.text);
+  const siteNotes = siteNotesFrom(() => library.notes());
   const users = new Map<number, UserStore>();
   const userOf = (chatId: number): UserStore => {
     let user = users.get(chatId);
