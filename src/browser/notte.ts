@@ -42,6 +42,8 @@ export async function startNotteSession(opts: { apiKey: string; baseUrl?: string
 }
 
 /** How long the captcha tool keeps asking while a solve runs (the SDK's default wait). */
+/** The challenges Notte's guide says it solves, most likely on ticket sites first. */
+const CAPTCHA_TYPES = ['press&hold', 'cloudflare', 'recaptcha', 'hcaptcha'] as const;
 const CAPTCHA_WAIT_MS = 180_000;
 
 export function notteBrowser(opts: {
@@ -89,18 +91,29 @@ export function notteSessionApi(opts: { apiKey: string; baseUrl?: string; sessio
         // captcha_solve asks for it, and is asked again while a solve is still running, for up to 3 minutes.
         async solveCaptcha(captchaType?: string) {
           const until = Date.now() + (opts.waitMs ?? CAPTCHA_WAIT_MS);
-          for (;;) {
-            const res = await fetch(`${at}/page/execute`, { method: 'POST', headers, body: JSON.stringify({ type: 'captcha_solve', ...(captchaType ? { captcha_type: captchaType } : {}) }) }).catch(() => null);
-            const body = (res ? await res.json().catch(() => null) : null) as { success?: unknown; message?: unknown; code?: unknown; captcha?: { state?: unknown; retry_after_ms?: unknown } } | null;
-            const state = typeof body?.captcha?.state === 'string' ? body.captcha.state : null;
-            const solved = body?.success === true;
-            const pending = !solved && state !== null && !['solved', 'failed', 'rejected', 'unsupported'].includes(state);
-            if (!pending || Date.now() >= until) {
-              const message = typeof body?.message === 'string' ? body.message : res ? `Notte answered ${res.status}.` : 'Notte could not be reached.';
-              return { solved, message: excerpt(message, opts.apiKey), code: typeof body?.code === 'string' ? body.code : null };
+          // Notte's auto-detection misses some challenges ("captcha_not_found" at once, as on Fandango's):
+          // then each type Notte's guide says it solves is tried in turn, each for a share of the wait.
+          const types = captchaType ? [captchaType] : [undefined, ...CAPTCHA_TYPES];
+          let last = { solved: false, message: 'Notte found no challenge it could solve.', code: null as string | null };
+          for (const [i, type] of types.entries()) {
+            const share = Math.min(until, Date.now() + Math.max(5000, (until - Date.now()) / (types.length - i)));
+            for (;;) {
+              const res = await fetch(`${at}/page/execute`, { method: 'POST', headers, body: JSON.stringify({ type: 'captcha_solve', ...(type ? { captcha_type: type } : {}) }) }).catch(() => null);
+              const body = (res ? await res.json().catch(() => null) : null) as { success?: unknown; message?: unknown; code?: unknown; captcha?: { state?: unknown; retry_after_ms?: unknown } } | null;
+              const state = typeof body?.captcha?.state === 'string' ? body.captcha.state : null;
+              const solved = body?.success === true;
+              const pending = !solved && state !== null && !['solved', 'failed', 'rejected', 'unsupported'].includes(state);
+              if (!pending || Date.now() >= share) {
+                const message = typeof body?.message === 'string' ? body.message : res ? `Notte answered ${res.status}.` : 'Notte could not be reached.';
+                last = { solved, message: excerpt(message, opts.apiKey), code: typeof body?.code === 'string' ? body.code : null };
+                break;
+              }
+              await new Promise((resolve) => setTimeout(resolve, Math.min(5000, Math.max(500, Number(body?.captcha?.retry_after_ms) || 1000))));
             }
-            await new Promise((resolve) => setTimeout(resolve, Math.min(5000, Math.max(500, Number(body?.captcha?.retry_after_ms) || 1000))));
+            // Solved, or the site rejected an answer (Notte: start again rather than retry on this page): stop here.
+            if (last.solved || last.code === 'captcha_rejected' || Date.now() >= until) return last;
           }
+          return last;
         },
         payments: nottePayments({ at, base, headers, mode: opts.paymentMode ?? 'test', apiKey: opts.apiKey }),
         async liveLink() {

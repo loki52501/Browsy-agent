@@ -92,3 +92,25 @@ test('a hand-over sends the person a live link to the browser in their chat, and
   await runner.idle();
   assert.deepEqual([store.state().tasks.get('t1' as TaskId)?.status, store.state().tasks.get('t1' as TaskId)?.answer], ['done', 'after: The person replied: done']);
 });
+
+test("when Notte's auto-detection finds no challenge, each type it solves is tried in turn until one solves", async () => {
+  const { serve } = await import('./serviceFakes.ts');
+  const { notteSessionApi } = await import('../src/browser/notte.ts');
+  const asked: (string | undefined)[] = [];
+  let polls = 0;
+  const notte = await serve((url, body) => {
+    if (!url.endsWith('/page/execute')) return undefined;
+    asked.push(body.captcha_type);
+    if (body.captcha_type === undefined) return { success: false, message: 'No supported CAPTCHA challenge detected', code: 'captcha_not_found' };
+    if (body.captcha_type !== 'cloudflare') return { success: false, message: 'failed', code: 'captcha_failed', captcha: { state: 'failed' } };
+    return ++polls < 2 ? { success: false, message: 'CAPTCHA solving in progress', code: 'captcha_in_progress', captcha: { state: 'solving', retry_after_ms: 1 } } : { success: true, message: 'solved' };
+  });
+  try {
+    const api = notteSessionApi({ apiKey: ['not', 'a', 'key'].join('-'), baseUrl: notte.base, sessionId: 's1', waitMs: 20_000 });
+    const result = await api.solveCaptcha();
+    assert.equal(result.solved, true);
+    assert.deepEqual(asked, [undefined, 'press&hold', 'cloudflare', 'cloudflare']);
+  } finally {
+    await notte.close();
+  }
+});
