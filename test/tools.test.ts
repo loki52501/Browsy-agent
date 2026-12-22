@@ -17,15 +17,22 @@ const skip = findChrome() ? false : 'Chrome not found: install Google Chrome or 
 let site: Awaited<ReturnType<typeof startToolsSite>>;
 let tempDir = '';
 let filesDir = '';
+/** The chat whose request the tools run for, and another person's chat. */
+const CHAT = 7001;
+const OTHER = 7002;
+let mine = '';
 let registry: ReturnType<typeof coreRegistry>;
 before(async () => {
   site = await startToolsSite();
   tempDir = mkdtempSync(join(tmpdir(), 'browsy-tools-'));
   filesDir = join(tempDir, 'files');
-  mkdirSync(filesDir);
-  writeFileSync(join(filesDir, 'ticket.txt'), 'Seat 12A, row 3');
-  writeFileSync(join(filesDir, 'long.txt'), Array.from({ length: 3000 }, (_, i) => `line ${i + 1}`).join('\n'));
-  writeFileSync(join(filesDir, 'photo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 13]));
+  mine = join(filesDir, String(CHAT));
+  mkdirSync(mine, { recursive: true });
+  mkdirSync(join(filesDir, String(OTHER)));
+  writeFileSync(join(mine, 'ticket.txt'), 'Seat 12A, row 3');
+  writeFileSync(join(mine, 'long.txt'), Array.from({ length: 3000 }, (_, i) => `line ${i + 1}`).join('\n'));
+  writeFileSync(join(mine, 'photo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 13]));
+  writeFileSync(join(filesDir, String(OTHER), 'passport.txt'), 'another person\'s passport');
   writeFileSync(join(tempDir, 'outside.txt'), 'not one of the files the person sent');
   registry = coreRegistry({ filesDir });
 });
@@ -43,6 +50,7 @@ const context = (browser?: BrowserSession, extra: Partial<ToolContext> = {}): To
   path: '/root/worker',
   level: 'worker',
   signal: new AbortController().signal,
+  chatId: CHAT,
   ...(browser ? { browser } : {}),
   ...extra,
 });
@@ -213,7 +221,7 @@ test('ask_user and hand_over stop for the person and do nothing until they answe
 test('read_file reads a file the person sent, in parts when it is long, and nothing outside their files', async () => {
   const read = (args: Record<string, unknown>) => tool('read_file').run(args, context(undefined, { level: 'orchestrator' }));
   assert.match(ok(await read({ path: 'ticket.txt' })).output, /"ticket\.txt" \(text\/plain\), characters 0 to 15 of 15:\nSeat 12A, row 3$/);
-  assert.match(ok(await read({ path: join(filesDir, 'ticket.txt') })).output, /Seat 12A, row 3/, 'the path it was saved at works too');
+  assert.match(ok(await read({ path: join(mine, 'ticket.txt') })).output, /Seat 12A, row 3/, 'the path it was saved at works too');
 
   const first = ok(await read({ path: 'long.txt' }));
   const next = /call read_file with offset (\d+)/.exec(first.output);
@@ -225,8 +233,19 @@ test('read_file reads a file the person sent, in parts when it is long, and noth
 
   failed(await read({ path: 'photo.png' }), 'not_text');
   failed(await read({ path: 'missing.txt' }), 'not_found');
-  failed(await read({ path: '../outside.txt' }), 'not_allowed');
+  failed(await read({ path: '../../outside.txt' }), 'not_allowed');
   failed(await read({ path: join(tempDir, 'outside.txt') }), 'not_allowed');
+});
+
+test('read_file reaches only the requesting chat\'s files: another person\'s file is not allowed, and with no chat none is', async () => {
+  const theirs = join(filesDir, String(OTHER), 'passport.txt');
+  const read = (args: Record<string, unknown>, extra: Partial<ToolContext> = {}) => tool('read_file').run(args, context(undefined, { level: 'orchestrator', ...extra }));
+  failed(await read({ path: theirs }), 'not_allowed');
+  failed(await read({ path: `../${OTHER}/passport.txt` }), 'not_allowed');
+  assert.match(ok(await read({ path: 'passport.txt' }, { chatId: OTHER })).output, /another person's passport/, 'the other person reads their own');
+  failed(await read({ path: 'passport.txt' }, { chatId: OTHER + 1 }), 'not_found');
+  const { chatId: _none, ...noChat } = context(undefined, { level: 'orchestrator' });
+  failed(await tool('read_file').run({ path: 'ticket.txt' }, noChat), 'not_found');
 });
 
 // ---------- the browser tools ----------
@@ -497,7 +516,8 @@ test('upload asks first and does nothing; after a yes the page has the file; a f
 
     const alone = needsYou(await w.run('upload', { path: 'ticket.txt' }), 'needs_yes');
     ok(await w.run('upload', { path: 'ticket.txt' }, alone.actionId));
-    failed(await w.run('upload', { path: '../outside.txt', ref: label }), 'not_allowed');
+    failed(await w.run('upload', { path: '../../outside.txt', ref: label }), 'not_allowed');
+    failed(await w.run('upload', { path: `../${OTHER}/passport.txt`, ref: label }), 'not_allowed');
     failed(await w.run('upload', { path: 'missing.pdf', ref: label }), 'not_found');
   });
 });

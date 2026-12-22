@@ -106,8 +106,8 @@ export type MeaningSearch = ReturnType<typeof meaningOf>;
 export function startEmbedding(opts: {
   db: Postgres;
   embedder: Embedder;
-  /** Each history row's text as it was meant (history may be stored encrypted). */
-  plain: (stored: string) => string;
+  /** Each history row's text as it was meant (history may be stored encrypted); undefined when it cannot be read. */
+  plain: (stored: string, chatId: number) => string | undefined;
   everyMs?: number;
   log?: (line: string) => void;
 }): { round(): Promise<number>; stop(): void } {
@@ -134,7 +134,7 @@ export function startEmbedding(opts: {
         [from, BATCH],
       );
       if (history.rows.length > 0) {
-        const items = history.rows.map((r) => ({ id: Number(r.id), chatId: Number(r.chat_id), text: opts.plain(r.text) }));
+        const items = history.rows.map((r) => ({ id: Number(r.id), chatId: Number(r.chat_id), text: opts.plain(r.text, Number(r.chat_id)) ?? '' }));
         const meaningful = items.filter((i) => i.text.trim().length >= MIN_CHARS);
         const vectors = await embedder.embed(meaningful.map((i) => i.text));
         const byId = new Map(meaningful.map((i, n) => [i.id, vectors[n]!]));

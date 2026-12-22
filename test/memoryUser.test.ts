@@ -7,6 +7,11 @@ import { join } from 'node:path';
 import { openPgUserMemory, openUserMemory, USER_TABLES, type UserStore } from '../src/memory/userMemory.ts';
 import { openPostgres, type Postgres } from '../src/postgres.ts';
 import type { Item, SessionId } from '../src/contracts.ts';
+import { randomBytes } from 'node:crypto';
+import { newHistoryKey, parseHistoryKey, seal, unseal, type HistoryKey } from '../src/memory/historyKey.ts';
+
+/** A key made at run time, so no key-shaped text is in the source. */
+const freshKey = (): HistoryKey => parseHistoryKey(newHistoryKey());
 
 function dataDir(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'browsy-user-'));
@@ -34,14 +39,14 @@ const pg = (): Promise<Postgres> =>
 process.on('beforeExit', () => void shared?.then((db) => db.close()).finally(() => (shared = undefined)));
 
 /** A store of each kind: `open` gives one person's memory, and opening it again is a restart. `kept` is all that store holds. */
-type Side = { name: string; skip: string | false; make(t: TestContext): Promise<{ open(chatId: number, now?: () => number): UserStore; kept(): Promise<string> }> };
+type Side = { name: string; skip: string | false; make(t: TestContext): Promise<{ open(chatId: number, now?: () => number, key?: HistoryKey): UserStore; kept(): Promise<string> }> };
 const SIDES: Side[] = [
   {
     name: 'files',
     skip: false,
     async make(t) {
       const dir = dataDir(t);
-      return { open: (chatId, now) => openUserMemory({ dataDir: dir, chatId, ...(now ? { now } : {}) }), kept: async () => onDisk(dir) };
+      return { open: (chatId, now, key) => openUserMemory({ dataDir: dir, chatId, ...(now ? { now } : {}), ...(key ? { key } : {}) }), kept: async () => onDisk(dir) };
     },
   },
   {
@@ -56,8 +61,8 @@ const SIDES: Side[] = [
         await db.query('delete from browsy_users where chat_id between $1 and $2', [base, base + 9]);
         await db.query('delete from browsy_history where chat_id between $1 and $2', [base, base + 9]);
       });
-      const open = (chatId: number, now?: () => number): UserStore => {
-        const memory = openPgUserMemory({ db, chatId: ids(chatId), ...(now ? { now } : {}) });
+      const open = (chatId: number, now?: () => number, key?: HistoryKey): UserStore => {
+        const memory = openPgUserMemory({ db, chatId: ids(chatId), ...(now ? { now } : {}), ...(key ? { key } : {}) });
         // The profile says the chat id the test asked for, so the same assertions hold on both sides.
         return { ...memory, getProfile: async () => ({ ...(await memory.getProfile()), chatId }), setProfile: async (patch) => ({ ...(await memory.setProfile(patch)), chatId }) };
       };
@@ -199,6 +204,43 @@ sideTest('searchHistory finds what was said and done, with its session and place
   assert.deepEqual(await open(6).searchHistory('dune'), []);
 });
 
+sideTest('with a history key, history is stored encrypted and still found; old plain lines still read', async (t, { open, kept }) => {
+  const key = freshKey();
+  const session = 'sess-1' as SessionId;
+  await open(5).remember(session, { kind: 'message', role: 'user', text: 'Book the Lisbon flight before Friday', at: 1 });
+  await open(5, undefined, key).remember(session, { kind: 'message', role: 'user', text: 'My passport number is X1234567', at: 2 });
+
+  assert.match(await kept(), /Lisbon/, 'the line from before the key stays as it was');
+  assert.doesNotMatch(await kept(), /passport|X1234567/, 'nothing said under the key is stored in the clear');
+  assert.match(await kept(), /enc:v1:/);
+
+  const withKey = open(5, undefined, key);
+  assert.deepEqual((await withKey.searchHistory('passport')).map((hit) => [hit.item, hit.snippet]), [[1, 'My passport number is X1234567']]);
+  assert.deepEqual((await withKey.searchHistory('lisbon')).map((hit) => hit.item), [0]);
+  assert.deepEqual(await open(5).searchHistory('passport'), [], 'without the key a sealed line is not read');
+  assert.deepEqual(await open(5, undefined, freshKey()).searchHistory('passport'), [], 'nor with another key');
+  assert.deepEqual(await open(6, undefined, key).searchHistory('passport'), [], 'nor by another person with the same key');
+});
+
+sideTest('person A cannot read person B\'s memory or history', async (t, { open, kept }) => {
+  const key = freshKey();
+  for (const k of [undefined, key]) {
+    const a = open(1, undefined, k);
+    const b = open(2, undefined, k);
+    await b.setProfile({ name: 'Bea' });
+    await b.setPreference('card', 'ends 4242');
+    await b.writeNote('health', 'Allergic to peanuts.');
+    await b.remember('sess-b' as SessionId, { kind: 'message', role: 'user', text: 'Send flowers to Carol on Main Street', at: 1 });
+
+    assert.deepEqual(await a.getProfile(), { chatId: 1 });
+    assert.deepEqual(await a.preferences(), {});
+    assert.deepEqual(await a.searchNotes(''), []);
+    assert.equal(await a.readNote('health'), undefined);
+    assert.deepEqual(await a.searchHistory('flowers'), []);
+    assert.equal((await b.searchHistory('flowers')).length > 0, true, 'B reads their own');
+  }
+});
+
 sideTest('two agents working for the same person do not overwrite each other', async (t, { open, kept }) => {
   const worker = open(5);
   const orchestrator = open(5);
@@ -228,4 +270,19 @@ test('a damaged memory file is an error, not a fresh start', async (t) => {
   await assert.rejects(memory.getProfile());
   await assert.rejects(memory.setPreference('seat', 'aisle'));
   assert.equal(readFileSync(file, 'utf8'), damaged, 'the damaged file is left for a person to repair');
+});
+
+test('BROWSY_HISTORY_KEY is 32 bytes as base64 or hex, and a wrong one is refused without being echoed', () => {
+  const raw = randomBytes(32);
+  assert.deepEqual(Buffer.from(parseHistoryKey(raw.toString('base64'))), raw);
+  assert.deepEqual(Buffer.from(parseHistoryKey(raw.toString('hex'))), raw);
+  const short = randomBytes(16).toString('hex');
+  assert.throws(() => parseHistoryKey(short), (error: Error) => /32 bytes/.test(error.message) && !error.message.includes(short));
+  const key = freshKey();
+  const sealed = seal(key, 5, 'hello');
+  assert.notEqual(sealed, seal(key, 5, 'hello'), 'a fresh nonce each time');
+  assert.equal(unseal(key, 5, sealed), 'hello');
+  assert.equal(unseal(key, 6, sealed), undefined, 'bound to the chat id');
+  assert.equal(unseal(key, 5, sealed.slice(0, -4) + 'AAAA'), undefined, 'a changed line does not open');
+  assert.equal(unseal(undefined, 5, 'plain words'), 'plain words');
 });

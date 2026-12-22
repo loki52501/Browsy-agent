@@ -29,7 +29,7 @@ export function readingTools(opts: { filesDir: string }): Tool[] {
       const checked = check(args, ctx);
       if (!checked.ok) return { kind: 'error', errorClass: 'bad_args', message: checked.message };
       try {
-        const file = await findFile(opts.filesDir, String(args.path));
+        const file = await findFile(opts.filesDir, ctx.chatId, String(args.path));
         const bytes = await readHeld(file);
         // A zero byte in the first part means the file is not text.
         if (bytes.subarray(0, 8000).includes(0)) {

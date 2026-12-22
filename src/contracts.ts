@@ -376,6 +376,8 @@ export type ToolContext = {
    * browser link, a payment approval). Never written to the event log, spans or the service's output.
    */
   tellPerson?: (text: string) => Promise<void>;
+  /** The chat whose request this is. A tool reaches only that person's files; absent, it reaches none. */
+  chatId?: number;
 };
 
 export interface Tool<A extends Record<string, unknown> = Record<string, unknown>> {
@@ -537,7 +539,7 @@ export interface Session {
   look?(): Promise<{ page: string; image?: unknown; html?: string }>;
 }
 
-export type StartOptions = { parent?: Session; slug?: string; signal?: AbortSignal; browser?: BrowserProvider; computer?: AgentComputer; tellPerson?: (text: string) => Promise<void> };
+export type StartOptions = { parent?: Session; slug?: string; signal?: AbortSignal; browser?: BrowserProvider; computer?: AgentComputer; tellPerson?: (text: string) => Promise<void>; chatId?: number };
 
 export interface Agent {
   readonly spec: AgentSpec;

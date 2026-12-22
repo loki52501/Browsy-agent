@@ -43,11 +43,13 @@ export type CoreToolOptions = BrowserToolOptions & {
   telemetry?: Telemetry;
   /** Parallel Search, for web_search. Absent (no PARALLEL_API_KEY): there is no web_search tool here. */
   search?: { apiKey: string; baseUrl?: string };
+  /** Whose requests may pay with the Link wallet (see tools/pay.ts). Absent: any. */
+  payer?: (chatId: number | undefined) => boolean;
 };
 
 /** Every built-in tool. */
 export function coreTools(opts: CoreToolOptions): Tool[] {
-  return [...browserTools(opts), ...captchaTools({ telemetry: opts.telemetry }), ...payTools(), ...youTools(), ...readingTools(opts), ...(opts.computer ? computerTools({ telemetry: opts.telemetry }) : []), ...(opts.search ? [parallelSearchTool({ ...opts.search, telemetry: opts.telemetry })] : [])];
+  return [...browserTools(opts), ...captchaTools({ telemetry: opts.telemetry }), ...payTools(opts.payer ? { payer: opts.payer } : {}), ...youTools(), ...readingTools(opts), ...(opts.computer ? computerTools({ telemetry: opts.telemetry }) : []), ...(opts.search ? [parallelSearchTool({ ...opts.search, telemetry: opts.telemetry })] : [])];
 }
 
 /** A registry that starts with the built-in tools. */

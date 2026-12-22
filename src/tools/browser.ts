@@ -14,7 +14,7 @@ import { bool, list, mismatch, num, obj, str } from './schema.ts';
 import type { Schema } from './schema.ts';
 
 export type BrowserToolOptions = {
-  /** The folder that holds the files the person sent. Only files inside it can be uploaded. */
+  /** The folder of files people sent, one folder per chat. Only the requesting chat's files can be uploaded. */
   filesDir: string;
 };
 
@@ -302,12 +302,12 @@ const ACTIONS: { [K in ActionName]: Def<ActionArgs[K]> } = {
     inputs: obj({ path: str('The file, by the name or path it was received under.'), ref: str('The ref of the file field, its button or its label.') }, ['path']),
     needsYes: true,
     reach: ({ ref }) => (ref ? { ref } : 'focus'),
-    async stop({ path }, _touch, { opts }) {
-      const file = await findFile(opts.filesDir, path);
+    async stop({ path }, _touch, { opts, ctx }) {
+      const file = await findFile(opts.filesDir, ctx.chatId, path);
       return { reason: 'needs_yes', what: `upload "${file.name}" (${file.bytes} bytes) to the page` };
     },
-    async run({ path, ref }, _touch, { page, opts }) {
-      const file = await findFile(opts.filesDir, path);
+    async run({ path, ref }, _touch, { page, opts, ctx }) {
+      const file = await findFile(opts.filesDir, ctx.chatId, path);
       const base64 = (await readHeld(file)).toString('base64');
       const result = await call(page, { tool: 'set_files', ...(ref ? { ref } : {}), files: [{ name: file.name, mime: file.mime, base64 }] });
       return { line: `upload ${file.name}: ok.${result.output ? ` ${result.output}` : ''}` };

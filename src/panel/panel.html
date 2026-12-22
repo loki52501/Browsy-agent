@@ -81,6 +81,7 @@
   <aside>
     <section>
       <h2>Tasks</h2>
+      <label class="small">Chat <select id="chat-pick"></select></label>
       <table>
         <thead><tr><th>Task</th><th>Status</th><th class="num">Steps</th><th>Channel</th></tr></thead>
         <tbody id="task-rows"></tbody>
@@ -115,6 +116,9 @@ let tasks = new Map();
 let models = {};
 let endpoints = [];
 let picked = location.hash.slice(1) || null;
+// One person's chat at a time, so tasks of different people never mix in the list.
+const chatParam = new URLSearchParams(location.search).get('chat') || '';
+let chat = /^-?\d+$/.test(chatParam) ? chatParam : null;
 let shownSeq = 0;
 let loadingTimeline = false;
 let heldEvents = [];
@@ -156,8 +160,16 @@ async function getJson(url, init) {
 // ---------- state ----------
 
 async function loadState() {
-  const state = await getJson('/api/state');
+  let state = await getJson('/api/state' + (chat === null ? '' : '?chatId=' + encodeURIComponent(chat)));
+  if (!state.chats.map(String).includes(chat) && state.chats.length > 0) {
+    // A link to a task opens that task's chat; otherwise the chat with the newest task.
+    const linked = state.tasks.find((task) => task.id === picked);
+    chat = String(linked ? linked.channel.chatId : state.chats[0]);
+    state = await getJson('/api/state?chatId=' + encodeURIComponent(chat));
+  }
+  renderChats(state.chats);
   tasks = new Map(state.tasks.map((task) => [task.id, task]));
+  if (picked && !tasks.has(picked)) picked = null;
   models = state.models;
   endpoints = state.endpoints;
   renderTasks();
@@ -175,6 +187,23 @@ function refreshSoon() {
 }
 
 // ---------- task list ----------
+
+function renderChats(chats) {
+  const select = $('chat-pick');
+  select.replaceChildren(...chats.map((id) => {
+    const option = el('option', '', 'telegram ' + id);
+    option.value = String(id);
+    return option;
+  }));
+  if (chat !== null) select.value = chat;
+}
+
+$('chat-pick').addEventListener('change', () => {
+  chat = $('chat-pick').value;
+  picked = null;
+  history.replaceState(null, '', '?chat=' + encodeURIComponent(chat));
+  loadState().then(() => loadTimeline()).catch((err) => console.error(err));
+});
 
 function renderTasks() {
   const rows = $('task-rows');
@@ -224,7 +253,7 @@ function renderPicked() {
 
 async function pick(id) {
   picked = id;
-  history.replaceState(null, '', '#' + id);
+  history.replaceState(null, '', (chat === null ? '' : '?chat=' + encodeURIComponent(chat)) + '#' + id);
   renderTasks();
   renderPicked();
   await loadTimeline();

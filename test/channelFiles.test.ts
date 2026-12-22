@@ -111,7 +111,7 @@ async function listening(t: TestContext, files: Parameters<typeof fakeBotApi>[0]
   const channel = createTelegramChannel({
     token: TOKEN,
     baseUrl: api.baseUrl,
-    allowedChatIds: [CHAT],
+    allowed: (chatId) => chatId === CHAT,
     pollTimeoutSeconds: 1,
     ...(opts.saveFiles === false ? {} : { filesDir }),
   });

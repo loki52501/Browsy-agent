@@ -83,6 +83,16 @@ test('pay: declined pays nothing; a card that cannot go in is handed to the pers
   assert.match(String((pay!.check({ ...ARGS, amount: 'about 9k' }, {} as never) as { message?: string }).message), /at most two decimals/);
 });
 
+test('pay: the one wallet pays only for the chats the service names, and asks nothing of anyone else', { timeout: 20_000 }, async () => {
+  const [ownerOnly] = payTools({ pollMs: 5, waitMs: 2000, payer: (chatId) => chatId === 1 });
+  const other = fakes();
+  const refused = await ownerOnly!.run(ARGS, { ...other.ctx, chatId: 2 });
+  assert.match(refused.kind === 'error' ? `${refused.errorClass}: ${refused.message}` : '', /^cannot_pay: The payment wallet belongs to the owner/);
+  assert.deepEqual([other.told, other.requests, other.clicks], [[], [], []], 'no link, no payment request, no click');
+  const owner = fakes();
+  assert.equal((await ownerOnly!.run(ARGS, { ...owner.ctx, chatId: 1 })).kind, 'ok');
+});
+
 test("Notte's payments API: test mode, the idempotency key, and the card filled with the vault's placeholders", async (t) => {
   const seen: Array<{ url: string; headers: Record<string, unknown>; body: unknown }> = [];
   const server = createServer(async (req, res) => {

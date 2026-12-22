@@ -11,7 +11,8 @@ import { readConfig } from './config.ts';
 import { TERMINAL } from './contracts.ts';
 import type { EventStore, Inbound, Model, ModelChoice, Task, TaskId } from './contracts.ts';
 import { createGateway } from './gateway.ts';
-import { historyPlain, openPgUserMemory, openUserMemory, USER_TABLES, type UserStore } from './memory/userMemory.ts';
+import { openPgUserMemory, openUserMemory, USER_TABLES, type UserStore } from './memory/userMemory.ts';
+import { parseHistoryKey, unseal } from './memory/historyKey.ts';
 import { EMBEDDING_TABLES, meaningOf, openAiEmbedder, startEmbedding } from './memory/embeddings.ts';
 import { openPgEventLog, openPgLog, type Flushing } from './pgLog.ts';
 import { openPostgres } from './postgres.ts';
@@ -24,6 +25,7 @@ import { createMonitor } from './monitor/index.ts';
 import { priceFor, pricesFromConfig } from './monitor/pricing.ts';
 import { openPriceBook } from './settings/prices.ts';
 import { openLimitBook } from './settings/limits.ts';
+import { openRoster, parseChatId, usersFileOf } from './settings/users.ts';
 import { limitBrowsers } from './browser/limit.ts';
 import { startPanel } from './panel/server.ts';
 import { createRunner } from './runner.ts';
@@ -129,6 +131,9 @@ export async function startService(env: Record<string, string | undefined>, log:
     return new ChatModel({ endpoint: endpointOf(router, choice.endpoint), model: choice.model, price: price(choice.model) });
   };
 
+  // Who is served: the env file's chats, the owner, and the people the owner added with /user add.
+  const ownerId = parseChatId(env.BROWSY_OWNER_CHAT_ID);
+  const roster = openRoster({ file: usersFileOf(env, config.dataDir), envIds: config.allowedChatIds, ...(ownerId === undefined ? {} : { ownerId }) });
   // Files the person sends are saved here, and only files in here can be read or uploaded by a tool.
   const filesDir = join(config.dataDir, 'files');
   // The recipe library: a worker on a site gets its notes, and use_recipe listing its recipes. A recipe
@@ -141,19 +146,22 @@ export async function startService(env: Record<string, string | undefined>, log:
   await computers?.tidy().catch((error: unknown) => log(`Could not tidy the agents' computers: ${error instanceof Error ? error.message : String(error)}`));
   // web_search: Parallel Search when PARALLEL_API_KEY is set. The orchestrator on Claude uses Anthropic's own search.
   const parallelKey = env.PARALLEL_API_KEY?.trim();
-  const tools = createRegistry(coreTools({ filesDir, computer: computers !== undefined, telemetry: monitor.telemetry, ...(parallelKey ? { search: { apiKey: parallelKey } } : {}) }), {
+  const tools = createRegistry(coreTools({ filesDir, computer: computers !== undefined, telemetry: monitor.telemetry, payer: (chatId) => chatId !== undefined && chatId === roster.owner, ...(parallelKey ? { search: { apiKey: parallelKey } } : {}) }), {
     recipeTool: (sites) => useRecipeTool(sites.flatMap((site) => library.recipesFor(site)), { record: (id, passed) => library.record(id, passed), telemetry: monitor.telemetry }),
   });
   const siteNotes = siteNotesFrom(() => library.notes());
   if (db) await db.query(USER_TABLES);
+  // Conversation history is sealed with BROWSY_HISTORY_KEY, which only the env file holds.
+  const historyKey = env.BROWSY_HISTORY_KEY?.trim() ? parseHistoryKey(env.BROWSY_HISTORY_KEY) : undefined;
+  const sealing = historyKey ? { key: historyKey } : {};
   // Recall by meaning: with Postgres and an OpenAI key, notes and history are embedded in the background.
   const embedder = db && env.OPENAI_API_KEY ? openAiEmbedder({ apiKey: env.OPENAI_API_KEY, ...(env.OPENAI_BASE_URL ? { baseUrl: env.OPENAI_BASE_URL } : {}) }) : undefined;
   if (db && embedder) await db.query(EMBEDDING_TABLES);
-  const embedding = db && embedder ? startEmbedding({ db, embedder, plain: historyPlain(env), log }) : undefined;
+  const embedding = db && embedder ? startEmbedding({ db, embedder, plain: (stored, chatId) => unseal(historyKey, chatId, stored), log }) : undefined;
   const users = new Map<number, UserStore>();
   const userOf = (chatId: number): UserStore => {
     let user = users.get(chatId);
-    if (!user) users.set(chatId, (user = db ? openPgUserMemory({ db, chatId, ...(embedder ? { meaning: meaningOf(db, embedder, chatId) } : {}) }) : openUserMemory({ dataDir: config.dataDir, chatId })));
+    if (!user) users.set(chatId, (user = db ? openPgUserMemory({ db, chatId, ...sealing, ...(embedder ? { meaning: meaningOf(db, embedder, chatId) } : {}) }) : openUserMemory({ dataDir: config.dataDir, chatId, ...sealing })));
     return user;
   };
   const runner = createRunner({
@@ -190,7 +198,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   const untracedTelegram = createTelegramChannel({
     token: config.telegramToken,
     baseUrl: config.telegramBaseUrl,
-    allowedChatIds: config.allowedChatIds.length > 0 ? config.allowedChatIds : undefined,
+    ...(roster.owner === undefined ? {} : { allowed: roster.allowed }),
     filesDir,
   });
   const telegram = monitor.channel(untracedTelegram);
@@ -198,8 +206,8 @@ export async function startService(env: Record<string, string | undefined>, log:
   const scrub = createRedactor(env);
   const channel: typeof telegram = { ...telegram, run: (on, signal) => telegram.run(on, signal), openThread: (chat, title) => telegram.openThread(chat, title), send: (to, text, opts) => telegram.send(to, scrub(text), opts) };
   const judge = modelJudge((req) => router.complete(store.state().models.judge, req));
-  // Settings: a key or base address change waits for the owner's yes in Telegram. The owner is the first allowed chat.
-  const owner = config.allowedChatIds[0];
+  // Settings: a key or base address change waits for the owner's yes in Telegram.
+  const owner = roster.owner;
   let askedAt: number | undefined;
   const confirm = (inbound: Inbound): string | undefined => {
     if (!book.pending() || owner === undefined || inbound.channel.chatId !== owner) return undefined;
@@ -241,7 +249,7 @@ export async function startService(env: Record<string, string | undefined>, log:
       return { ok: true, pending: asked.pending };
     },
   };
-  const gateway = createGateway({ store, channel, control: runner, judge, router, confirm });
+  const gateway = createGateway({ store, channel, control: runner, judge, router, confirm, roster });
   // After the gateway listens, so the person hears about each task the restart stopped.
   runner.recover();
   // BROWSY_LIVE=1 (the live service only): a marker while any request is in flight, so tool jobs,
@@ -304,7 +312,7 @@ export async function startService(env: Record<string, string | undefined>, log:
     for (const inbound of named.handle) await gateway.handle(inbound);
   };
 
-  const paired = config.allowedChatIds.length > 0;
+  const paired = owner !== undefined;
   const pairingReply = async (message: Inbound): Promise<void> => {
     const chatId = message.channel.chatId;
     await channel.send(message.channel, `Your chat id is ${chatId}. Put TELEGRAM_ALLOWED_CHAT_IDS=${chatId} in .env and restart Browsy. Until then I take no tasks.`);
@@ -319,6 +327,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   log(watching ? 'Watch and fix: on.' : 'Watch and fix: off (set BROWSY_WATCH=on).');
   log(monitor.mode === 'on' ? `Monitoring: on. Read it at ${panel.url}/monitor or with: node scripts/monitor-report.ts last` : 'Monitoring: off (MONITOR=off).');
   log(db ? `Stores (user memory, events and tasks, recipes, watch files): Postgres (DATABASE_URL)${embedding ? '; recall by meaning on (text-embedding-3-large)' : '; recall by words'}.` : 'Stores: files under the data folder.');
+  log(historyKey ? 'Conversation history: encrypted (BROWSY_HISTORY_KEY).' : 'Conversation history: stored as plain text. Set BROWSY_HISTORY_KEY to encrypt it (node scripts/history-key.ts makes one).');
 
   return {
     panelUrl: panel.url,

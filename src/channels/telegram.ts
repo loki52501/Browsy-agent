@@ -43,14 +43,15 @@ class TelegramRefused extends Error {
 export function createTelegramChannel(opts: {
   token: string;
   baseUrl?: string;
-  allowedChatIds?: number[];
+  /** Whether a chat is served; a message from any other chat is dropped. Absent: every chat is. */
+  allowed?: (chatId: number) => boolean;
   pollTimeoutSeconds?: number;
   /** Where files the person sends are saved, one folder per chat. Absent: files are not received. */
   filesDir?: string;
 }): Channel {
   const base = (opts.baseUrl ?? 'https://api.telegram.org').replace(/\/+$/, '');
   const pollTimeout = opts.pollTimeoutSeconds ?? 30;
-  const allowed = opts.allowedChatIds;
+  const allowed = opts.allowed;
 
   async function call<T>(method: string, params: Record<string, unknown>, signal: AbortSignal): Promise<T> {
     const res = await fetch(`${base}/bot${opts.token}/${method}`, {
@@ -112,7 +113,7 @@ export function createTelegramChannel(opts: {
           const attachment = opts.filesDir === undefined ? undefined : attachmentOf(update.message);
           let inbound = toInbound(update, attachment !== undefined);
           if (!inbound) continue;
-          if (allowed && !allowed.includes(inbound.channel.chatId)) {
+          if (allowed && !allowed(inbound.channel.chatId)) {
             console.warn(`Dropped a Telegram message from chat ${inbound.channel.chatId}, which is not in the allowed chats.`);
             continue;
           }

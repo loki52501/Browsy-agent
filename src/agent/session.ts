@@ -217,6 +217,8 @@ export class BrowsySession implements Session, TeamHost {
   readonly computer: AgentComputer | undefined;
   /** The private line to the person (src/runner.ts tellPrivately), passed down to every agent of the request. */
   readonly tellPerson: ((text: string) => Promise<void>) | undefined;
+  /** The chat whose request this is, passed down to every agent of the request. */
+  readonly chatId: number | undefined;
   private readonly memory: TaskMemory;
   private readonly history: Item[] = [];
   private readonly past: Turn[] = [];
@@ -260,6 +262,7 @@ export class BrowsySession implements Session, TeamHost {
     this.provider = opts.browser ?? parent?.provider;
     this.computer = opts.computer ?? parent?.computer;
     this.tellPerson = opts.tellPerson ?? parent?.tellPerson;
+    this.chatId = opts.chatId ?? parent?.chatId;
     this.path = parent ? parent.admit(this, opts.slug ?? setup.spec.name) : `/${slugOf(opts.slug ?? 'root')}`;
     opts.signal?.addEventListener('abort', () => this.cancel(), { once: true });
     if (input.trim() !== '') this.send(input);
@@ -709,7 +712,7 @@ export class BrowsySession implements Session, TeamHost {
     // A browser tool runs in the worker's browser: its span says which one, for CATScan's lanes.
     const where = browser ? browserWhere(this.provider?.name ?? '', browser.sessionId) : undefined;
     const ran = await this.telemetry.span({ kind: 'tool', name: tool.name, site: siteOf(before?.url), attrs: { ...this.who(), callId: call.id, ...(where ? { where } : {}) } }, async (span): Promise<{ result: ToolResult; record?: StepRecord; after?: Observation }> => {
-      const ctx: TeamContext = { session: this.id, path: this.path, level: this.level, signal, team: this, ...(this.browser ? { browser: this.browser } : {}), ...(this.computer ? { computer: this.computer } : {}), ...(this.tellPerson ? { tellPerson: this.tellPerson } : {}), ...(approved ? { approved } : {}) };
+      const ctx: TeamContext = { session: this.id, path: this.path, level: this.level, signal, team: this, ...(this.browser ? { browser: this.browser } : {}), ...(this.computer ? { computer: this.computer } : {}), ...(this.tellPerson ? { tellPerson: this.tellPerson } : {}), ...(this.chatId === undefined ? {} : { chatId: this.chatId }), ...(approved ? { approved } : {}) };
       const result = await untilAborted(tool.run(call.args, ctx), signal).catch((error): ToolResult => {
         signal.throwIfAborted();
         return failure('tool_failed', messageOf(error));

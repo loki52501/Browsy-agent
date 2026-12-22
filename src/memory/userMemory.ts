@@ -2,10 +2,12 @@
 // otherwise on the file store:
 //   <dataDir>/users/<chatId>/user.json      profile, preferences, notes; rewritten whole, so forgetting really removes
 //   <dataDir>/users/<chatId>/history.jsonl  what was said and done, one line per session item; append-only
+// With a history key (BROWSY_HISTORY_KEY) each history text is sealed, on either store (src/memory/historyKey.ts).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { HistoryHit, Inbound, Item, Note, SessionId, UserMemory, UserProfile } from '../contracts.ts';
 import type { Postgres } from '../postgres.ts';
+import { seal, unseal, type HistoryKey } from './historyKey.ts';
 
 /** Where the name question stands for a chat whose profile has no name yet. Absent: not asked. */
 export type NameQuestion = { status: 'asked'; held?: Inbound } | { status: 'declined' };
@@ -45,7 +47,7 @@ type Backend = {
 const EMPTY = (): UserFile => ({ profile: {}, preferences: {}, notes: {} });
 
 /** One person's memory on the file store: <dataDir>/users/<chatId>/. */
-export function openUserMemory(opts: { dataDir: string; chatId: number; now?: () => number }): UserStore {
+export function openUserMemory(opts: { dataDir: string; chatId: number; now?: () => number; key?: HistoryKey }): UserStore {
   const dir = join(opts.dataDir, 'users', String(opts.chatId));
   const file = join(dir, 'user.json');
   const historyFile = join(dir, 'history.jsonl');
@@ -61,7 +63,7 @@ export function openUserMemory(opts: { dataDir: string; chatId: number; now?: ()
     }
   }
 
-  return memoryOn(opts.chatId, opts.now ?? Date.now, {
+  return memoryOn(opts.chatId, opts.now ?? Date.now, opts.key, {
     read: async () => read(),
     async change(apply) {
       const user = read();
@@ -103,9 +105,9 @@ create index if not exists browsy_history_chat on browsy_history (chat_id, id);
 `;
 
 /** One person's memory in Postgres. Every query names the chat id, so no call reaches another person's rows. */
-export function openPgUserMemory(opts: { db: Postgres; chatId: number; now?: () => number; meaning?: Backend['meaning'] }): UserStore {
+export function openPgUserMemory(opts: { db: Postgres; chatId: number; now?: () => number; key?: HistoryKey; meaning?: Backend['meaning'] }): UserStore {
   const { db, chatId } = opts;
-  return memoryOn(chatId, opts.now ?? Date.now, {
+  return memoryOn(chatId, opts.now ?? Date.now, opts.key, {
     ...(opts.meaning ? { meaning: opts.meaning } : {}),
     async read() {
       const { rows } = await db.query<{ doc: UserFile }>('select doc from browsy_users where chat_id = $1', [chatId]);
@@ -131,8 +133,8 @@ export function openPgUserMemory(opts: { db: Postgres; chatId: number; now?: () 
   });
 }
 
-/** One person's memory, the same on either store. */
-function memoryOn(chatId: number, now: () => number, store: Backend): UserStore {
+/** One person's memory, the same on either store. History texts are sealed with `key` when there is one. */
+function memoryOn(chatId: number, now: () => number, key: HistoryKey | undefined, store: Backend): UserStore {
   const profileOf = (user: UserFile): UserProfile => ({ chatId, ...user.profile });
 
   return {
@@ -191,15 +193,18 @@ function memoryOn(chatId: number, now: () => number, store: Backend): UserStore 
       for (const entry of await store.lines()) {
         const item = seen.get(entry.session) ?? 0;
         seen.set(entry.session, item + 1);
-        const hit = { session: entry.session, item, snippet: snippet(entry.text, terms) };
+        const text = unseal(key, chatId, entry.text);
+        if (text === undefined) continue;
+        const hit = { session: entry.session, item, snippet: snippet(text, terms) };
         if (entry.id !== undefined && near.includes(entry.id)) byMeaning.set(entry.id, hit);
-        else if (matches(entry.text, terms)) hits.push(hit);
+        else if (matches(text, terms)) hits.push(hit);
       }
       // By meaning first (nearest first), then by matching words, newest first.
       return [...near.flatMap((id) => byMeaning.get(id) ?? []), ...hits.reverse()].slice(0, HISTORY_HITS);
     },
     async remember(session, item) {
-      await store.append({ session, text: textOf(item), at: item.at });
+      const text = textOf(item);
+      await store.append({ session, text: key ? seal(key, chatId, text) : text, at: item.at });
     },
 
     async forget(target) {
@@ -286,5 +291,3 @@ function snippet(text: string, terms: string[]): string {
   return `${start > 0 ? '…' : ''}${cut}${end < text.length ? '…' : ''}`;
 }
 
-/** How a stored history line reads (history may be stored encrypted; see historyPlain's callers). */
-export const historyPlain = (_env: Record<string, string | undefined>) => (stored: string): string => stored;

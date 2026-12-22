@@ -83,7 +83,7 @@ test('run delivers text messages from allowed chats, in order, and confirms them
   t.mock.method(console, 'warn', () => {});
   const api = await fakeBotApi();
   t.after(() => api.close());
-  const channel = createTelegramChannel({ token: TOKEN, baseUrl: api.baseUrl, allowedChatIds: [5], pollTimeoutSeconds: 1 });
+  const channel = createTelegramChannel({ token: TOKEN, baseUrl: api.baseUrl, allowed: (chatId) => chatId === 5, pollTimeoutSeconds: 1 });
   const got: Inbound[] = [];
   const abort = new AbortController();
   const running = channel.run(async (message) => {

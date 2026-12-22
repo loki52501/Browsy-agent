@@ -1,6 +1,7 @@
-// Files the person sent. They live under one folder; a tool may read or upload only what is inside it.
+// Files people sent, one folder per chat under the files folder. A tool may read or upload only what is inside
+// the folder of the chat whose request it runs for, so one person's files never reach another's request.
 import { readFile, realpath, stat } from 'node:fs/promises';
-import { basename, extname, isAbsolute, resolve, sep } from 'node:path';
+import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { ToolFailure } from './failure.ts';
 
 const MIME: Record<string, string> = {
@@ -12,9 +13,10 @@ const MIME: Record<string, string> = {
 
 export type HeldFile = { path: string; name: string; mime: string; bytes: number };
 
-/** The file `path` names inside `filesDir`: a name relative to it, or the full path it was saved at. */
-export async function findFile(filesDir: string, path: string): Promise<HeldFile> {
-  const root = await realpath(filesDir).catch(() => {
+/** The file `path` names inside `<filesDir>/<chatId>`: a name relative to it, or the full path it was saved at. */
+export async function findFile(filesDir: string, chatId: number | undefined, path: string): Promise<HeldFile> {
+  if (chatId === undefined) throw new ToolFailure('not_found', 'No files have been received.');
+  const root = await realpath(join(filesDir, String(chatId))).catch(() => {
     throw new ToolFailure('not_found', 'No files have been received.');
   });
   const wanted = isAbsolute(path) ? path : resolve(root, path);

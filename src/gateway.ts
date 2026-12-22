@@ -1,6 +1,7 @@
 // Turns chat messages into task events and task events into chat messages.
 import { randomUUID } from 'node:crypto';
 import { ROLES, TERMINAL } from './contracts.ts';
+import { userCommand, type Roster } from './settings/users.ts';
 import type {
   Channel,
   ChannelRef,
@@ -31,7 +32,8 @@ const HELP = [
   '/tasks  list open tasks',
   '/stop  stop a task (reply to one of its messages, or /stop <number>)',
   '/models  show the models in use',
-  '/model <role> <model>  change a role\'s model; <endpoint>:<model> changes both',
+  '/model <role> <model>  change a role\'s model; <endpoint>:<model> changes both (the owner)',
+  '/users, /user add <chat id> [name], /user remove <chat id>  who Browsy serves (the owner)',
 ].join('\n');
 
 const STATUS_WORDS: Record<TaskStatus, string> = {
@@ -121,6 +123,8 @@ export function createGateway(deps: {
   newId?: () => TaskId;
   /** A message that answers a change waiting for the owner's yes (Settings): what to reply, or undefined when it is not one. */
   confirm?: (inbound: Inbound) => string | undefined;
+  /** Who is served and who owns Browsy. Given: /model is the owner's alone, and the owner has /user and /users. */
+  roster?: Roster;
 }): Gateway {
   const { store, channel, control, judge, router } = deps;
   const newId = deps.newId ?? (() => randomUUID() as TaskId);
@@ -303,6 +307,8 @@ export function createGateway(deps: {
   };
 
   const setModel: Command = async (inbound, args) => {
+    // The models serve everyone, so only the owner changes them.
+    if (deps.roster && inbound.channel.chatId !== deps.roster.owner) return reply(inbound, 'Only the owner can change the models.');
     const [role, spec] = args;
     if (role === undefined || spec === undefined) {
       return reply(inbound, `Usage: /model <role> <model> or /model <role> <endpoint>:<model>. Roles: ${ROLES.join(', ')}.`);
@@ -331,6 +337,8 @@ export function createGateway(deps: {
     const [head = '', ...args] = text.split(/\s+/);
     const name = (head.slice(1).split('@')[0] ?? '').toLowerCase();
     const run = COMMANDS.get(name);
+    const owners = deps.roster ? userCommand(deps.roster, inbound.channel.chatId, text) : undefined;
+    if (owners !== undefined) return reply(inbound, owners);
     if (!run) return reply(inbound, `Unknown command /${name}.\n${HELP}`);
     return run(inbound, args);
   }

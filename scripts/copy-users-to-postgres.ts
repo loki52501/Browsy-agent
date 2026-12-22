@@ -1,10 +1,12 @@
 // Copies the people's memory from the files (<dataDir>/users/<chatId>/user.json and history.jsonl) into
 // Postgres, and leaves the files where they are. A person already in the tables is left as it is, so the
-// copy can be run again; history lines already copied are skipped. Prints names and counts only, never the database address.
+// copy can be run again; history lines already copied are skipped. With BROWSY_HISTORY_KEY set, each history text
+// is encrypted as it is copied. Prints names and counts only, never the database address or the key.
 //
 //   node scripts/copy-users-to-postgres.ts <dataDir> [env file with DATABASE_URL]
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isSealed, parseHistoryKey, seal } from '../src/memory/historyKey.ts';
 import { USER_TABLES } from '../src/memory/userMemory.ts';
 import { openPostgres } from '../src/postgres.ts';
 
@@ -13,6 +15,7 @@ if (!dataDir) throw new Error('usage: node scripts/copy-users-to-postgres.ts <da
 if (envFile) process.loadEnvFile(envFile);
 const url = process.env.DATABASE_URL?.trim();
 if (!url) throw new Error('DATABASE_URL is not set.');
+const key = process.env.BROWSY_HISTORY_KEY?.trim() ? parseHistoryKey(process.env.BROWSY_HISTORY_KEY) : undefined;
 
 const db = await openPostgres(url);
 await db.query(USER_TABLES);
@@ -45,11 +48,14 @@ for (const name of existsSync(usersDir) ? readdirSync(usersDir) : []) {
   });
   const entries = all.slice(done);
   await db.transaction(async (query) => {
-    for (const e of entries) await query('insert into browsy_history (chat_id, session, text, at) values ($1, $2, $3, $4)', [chatId, e.session, e.text, e.at]);
+    for (const e of entries) {
+      const text = key && !isSealed(e.text) ? seal(key, chatId, e.text) : e.text;
+      await query('insert into browsy_history (chat_id, session, text, at) values ($1, $2, $3, $4)', [chatId, e.session, text, e.at]);
+    }
   });
   lines += entries.length;
 }
 const totals = await db.query<{ users: string; history: string }>('select (select count(*) from browsy_users) as users, (select count(*) from browsy_history) as history');
-console.log(`People in ${usersDir}: ${people}. Copied: ${records} records into browsy_users, ${lines} lines into browsy_history.`);
+console.log(`People in ${usersDir}: ${people}. Copied: ${records} records into browsy_users, ${lines} lines into browsy_history${key ? ', encrypted' : ''}.`);
 console.log(`Now in the tables: browsy_users ${totals.rows[0]?.users} rows, browsy_history ${totals.rows[0]?.history} rows.`);
 await db.close();

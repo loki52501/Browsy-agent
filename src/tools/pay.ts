@@ -36,7 +36,8 @@ const sleep = (ms: number, signal: AbortSignal) =>
   });
 const fail = (errorClass: string, message: string): ToolResult => ({ kind: 'error', errorClass, message });
 
-export function payTools(opts: { pollMs?: number; waitMs?: number } = {}): Tool[] {
+/** `payer`: whose requests may pay. The Link wallet is one per Notte account, so the service lets only the owner's. Absent: any. */
+export function payTools(opts: { pollMs?: number; waitMs?: number; payer?: (chatId: number | undefined) => boolean } = {}): Tool[] {
   const pollMs = opts.pollMs ?? POLL_MS;
   const waitMs = opts.waitMs ?? WAIT_MS;
   const check: Tool['check'] = (args) => {
@@ -85,6 +86,7 @@ export function payTools(opts: { pollMs?: number; waitMs?: number } = {}): Tool[
       if (!checked.ok) return fail('bad_args', checked.message);
       const payments = ctx.browser?.payments;
       if (!ctx.browser || !payments || !ctx.tellPerson) return fail('cannot_pay', 'This browser cannot pay with a card the person approves. Ask the person how they want to pay.');
+      if (opts.payer && !opts.payer(ctx.chatId)) return fail('cannot_pay', 'The payment wallet belongs to the owner of this Browsy, so it does not pay for this person. Hand the checkout over to them to pay themselves.');
       const amount = String(args.amount).replace(/,/g, '');
       const currency = String(args.currency).toLowerCase();
       const merchant = String(args.merchant).trim();

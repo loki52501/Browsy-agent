@@ -95,6 +95,17 @@ test('GET /api/state returns tasks, models and endpoints', async (t) => {
   assert.equal(state.lastSeq, 3);
 });
 
+test('GET /api/state?chatId= shows one person\'s tasks only, and lists every chat', async (t) => {
+  const { url, store } = await panel(t);
+  store.append({ type: 'task.created', taskId: 't3' as TaskId, title: 'Their task', request: 'theirs', channel: { kind: 'telegram', chatId: 6 }, model: DEFAULTS.lead });
+  const of = async (query: string) => (await (await fetch(url + '/api/state' + query)).json()) as { tasks: { id: string }[]; chats: number[] };
+  assert.deepEqual((await of('?chatId=5')).tasks.map((task) => task.id), ['t1', 't2']);
+  assert.deepEqual((await of('?chatId=6')).tasks.map((task) => task.id), ['t3']);
+  assert.deepEqual((await of('?chatId=7')).tasks, []);
+  assert.deepEqual((await of('')).chats.toSorted(), [5, 6]);
+  assert.equal((await fetch(url + '/api/state?chatId=5;6')).status, 400);
+});
+
 test('GET /api/events filters by task and by seq', async (t) => {
   const { url } = await panel(t);
   const forT1 = (await (await fetch(url + '/api/events?taskId=t1')).json()) as { seq: number }[];

@@ -238,3 +238,16 @@ test("a stopped task's computer is closed with it, as when the service stops", a
   assert.deepEqual(closed, ['a']);
 });
 
+
+test("a request's tools run for the request's own chat", async () => {
+  const seen: (number | undefined)[] = [];
+  const look = tool('look', (_args, ctx) => {
+    seen.push(ctx.chatId);
+    return { kind: 'ok', output: 'seen' };
+  });
+  const { runner, create } = setup(() => worker(scripted([() => call('look'), () => say('ok')]), [look]));
+  const id = create('a');
+  runner.start(id);
+  await runner.idle();
+  assert.deepEqual(seen, [1]);
+});

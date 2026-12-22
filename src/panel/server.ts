@@ -157,7 +157,13 @@ export async function startPanel(opts: {
       }
       if (path === '/api/state') {
         const state = store.state();
-        return json(res, 200, { tasks: [...state.tasks.values()], models: state.models, endpoints: router.endpoints(), lastSeq });
+        const all = [...state.tasks.values()];
+        // Each person's chat apart: with ?chatId= only that chat's tasks. `chats` lists every chat, newest task first.
+        const chats = [...new Set(all.toSorted((a, b) => b.createdAt - a.createdAt).map((task) => task.channel.chatId))];
+        const chatParam = url.searchParams.get('chatId');
+        if (chatParam !== null && !/^-?\d+$/.test(chatParam)) return json(res, 400, { error: 'chatId must be a whole number.' });
+        const tasks = chatParam === null ? all : all.filter((task) => task.channel.chatId === Number(chatParam));
+        return json(res, 200, { tasks, chats, models: state.models, endpoints: router.endpoints(), lastSeq });
       }
       if (path === '/api/events') {
         const afterSeq = seqParam(url.searchParams.get('afterSeq'));
