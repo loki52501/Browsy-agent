@@ -97,6 +97,13 @@ export interface BrowserSession {
    * goes back to the browser. Resolves with the function that stops it.
    */
   screencast?(onFrame: (frame: ScreenFrame) => void): Promise<() => Promise<void>>;
+  /** Asks the provider to solve the CAPTCHA on the page (Notte's captcha_solve). */
+  solveCaptcha?(captchaType?: string): Promise<{ solved: boolean; message: string; code: string | null }>;
+  /**
+   * A fresh link to this browser for the person to use it themselves (Notte's viewer: full control,
+   * about 15 minutes). Only ever sent to the person's own chat, never recorded, logged or shown.
+   */
+  liveLink?(): Promise<string | null>;
   observe(): Promise<Observation>;
   act(action: Action): Promise<ActResult>;
   close(): Promise<void>;

@@ -52,6 +52,11 @@ export function createRunner(deps: {
   telemetry?: Telemetry;
   /** Told every item of every session of a task, as it happens. */
   onItem?: (task: Task, session: SessionId, item: Item) => void;
+  /**
+   * A hand-over: the person gets a live link to the agent's browser in their own chat. The link gives
+   * control of the browser, so it is only sent there, never written to the event log.
+   */
+  handOver?: (task: Task, link: string) => Promise<void>;
   /** The task's use of its owner's computer, closed when the task ends. */
   computer?: (task: Task) => { access: AgentComputer; close(): Promise<void> };
 }): Runner {
@@ -88,6 +93,14 @@ export function createRunner(deps: {
     const record = (event: SessionEvent): void => {
       if (event.type === 'child') paths.set(event.child, event.path);
       else if (event.type === 'waiting' || event.type === 'status' || event.type === 'ended') ask(task.id, running);
+      // hand_over, or the captcha tool when the check could not be solved: the person gets a live link to the browser.
+      if (event.type === 'waiting' && (event.action.tool === 'hand_over' || event.action.tool === 'captcha') && deps.handOver) {
+        const waiting = findSession(session, event.session) as BrowsySession | undefined;
+        void waiting
+          ?.liveLink()
+          .then((link) => (link ? deps.handOver!(task, link) : undefined))
+          .catch((error: unknown) => console.error(`Could not send the live link for task ${task.id}:`, error instanceof Error ? error.message : String(error)));
+      }
       if (event.type !== 'item') return;
       const { item } = event;
       deps.onItem?.(task, event.session, item);

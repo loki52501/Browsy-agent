@@ -40,6 +40,9 @@ export async function startNotteSession(opts: { apiKey: string; baseUrl?: string
   return { sessionId, cdpUrl: body.cdp_url, ...(typeof body.viewer_url === 'string' ? { viewerUrl: body.viewer_url } : {}), stop };
 }
 
+/** How long the captcha tool keeps asking while a solve runs (the SDK's default wait). */
+const CAPTCHA_WAIT_MS = 180_000;
+
 export function notteBrowser(opts: {
   apiKey: string;
   baseUrl?: string;
@@ -56,8 +59,9 @@ export function notteBrowser(opts: {
       // The id is the only handle to the replay video, steps and files after the browser stops.
       opts.onSession?.(started.sessionId);
       // The viewer_url is an interactive capability (it can drive and close the browser): it is never kept,
-      // recorded or shown. The session id is what CATScan uses, for the lane and the replay.
-      return cdpSession({
+      // recorded or shown. liveLink fetches a fresh one only to send to the person's own chat on a hand-over.
+      // The session id is what CATScan uses, for the lane and the replay.
+      const page = await cdpSession({
         cdpUrl: started.cdpUrl,
         sessionId: started.sessionId,
         onClose: async () => {
@@ -67,6 +71,39 @@ export function notteBrowser(opts: {
         },
         ...(opts.pointer === false ? {} : { pointer: { label: session?.label ?? 'Browsy', color: POINTER_COLOR } }),
       });
+      return Object.assign(page, notteSessionApi({ apiKey: opts.apiKey, ...(opts.baseUrl ? { baseUrl: opts.baseUrl } : {}), sessionId: started.sessionId }));
     },
   };
+}
+
+/** The Notte session API calls a worker's browser needs beside CDP: asking for a CAPTCHA solve, and a fresh live link. */
+export function notteSessionApi(opts: { apiKey: string; baseUrl?: string; sessionId: string; waitMs?: number }) {
+  const base = (opts.baseUrl ?? 'https://api.notte.cc').replace(/\/+$/, '');
+  const headers = { authorization: `Bearer ${opts.apiKey}`, 'content-type': 'application/json' };
+  const at = `${base}/sessions/${encodeURIComponent(opts.sessionId)}`;
+  return {
+        // Notte solves CAPTCHAs in the background, but only its own actions wait for that; ours go over CDP.
+        // captcha_solve asks for it, and is asked again while a solve is still running, for up to 3 minutes.
+        async solveCaptcha(captchaType?: string) {
+          const until = Date.now() + (opts.waitMs ?? CAPTCHA_WAIT_MS);
+          for (;;) {
+            const res = await fetch(`${at}/page/execute`, { method: 'POST', headers, body: JSON.stringify({ type: 'captcha_solve', ...(captchaType ? { captcha_type: captchaType } : {}) }) }).catch(() => null);
+            const body = (res ? await res.json().catch(() => null) : null) as { success?: unknown; message?: unknown; code?: unknown; captcha?: { state?: unknown; retry_after_ms?: unknown } } | null;
+            const state = typeof body?.captcha?.state === 'string' ? body.captcha.state : null;
+            const solved = body?.success === true;
+            const pending = !solved && state !== null && !['solved', 'failed', 'rejected', 'unsupported'].includes(state);
+            if (!pending || Date.now() >= until) {
+              const message = typeof body?.message === 'string' ? body.message : res ? `Notte answered ${res.status}.` : 'Notte could not be reached.';
+              return { solved, message: excerpt(message, opts.apiKey), code: typeof body?.code === 'string' ? body.code : null };
+            }
+            await new Promise((resolve) => setTimeout(resolve, Math.min(5000, Math.max(500, Number(body?.captcha?.retry_after_ms) || 1000))));
+          }
+        },
+        async liveLink() {
+          // A fresh viewer link each time: it lasts about 15 minutes, and is never kept.
+          const res = await fetch(at, { headers }).catch(() => null);
+          const body = (res && res.ok ? await res.json().catch(() => null) : null) as { viewer_url?: unknown } | null;
+          return typeof body?.viewer_url === 'string' ? body.viewer_url : null;
+        },
+      };
 }

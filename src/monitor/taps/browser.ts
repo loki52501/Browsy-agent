@@ -30,6 +30,8 @@ function traceSession(session: BrowserSession, telemetry: Telemetry, provider: s
     liveViewUrl: session.liveViewUrl,
     ...(session.sessionId ? { sessionId: session.sessionId } : {}),
     ...(session.screencast ? { screencast: session.screencast.bind(session) } : {}),
+    ...(session.solveCaptcha ? { solveCaptcha: session.solveCaptcha.bind(session) } : {}),
+    ...(session.liveLink ? { liveLink: session.liveLink.bind(session) } : {}),
     observe(): Promise<Observation> {
       return telemetry.span({ kind: 'engine', name: 'observe', site, minMs, attrs: { where } }, async (span) => {
         const page = await session.observe();

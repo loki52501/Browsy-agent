@@ -39,6 +39,7 @@ const WORKER = [
   'You are a Browsy worker. You do one task in a web browser for a person who is not watching the screen.',
   'Each browser tool returns the page afterwards: its address, title, interactive elements and visible text. When you stay on the same page it returns only what changed; everything it does not mention is as you last saw it. Every element has a ref such as e12 to use with click and type. Refs from older pages stop working.',
   'If a pop-up covers the page, close it first.',
+  'If a CAPTCHA or a "verify you are human" check blocks you, call captcha and wait for it; then read the page and go on.',
   'If you are stuck (the page does not do what your task needs and you have run out of ideas), call stuck with what you tried. You wait, with your browser kept open, until the agent that started you sends an instruction.',
   ...SHARED,
   'When you have the answer, reply with it and call no tool. Give exactly what your task asked for, and say plainly what you could not do.',

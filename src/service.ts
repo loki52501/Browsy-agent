@@ -121,6 +121,14 @@ export async function startService(env: Record<string, string | undefined>, log:
       createCrew({ tools, siteNotes, model: modelFor(task.model), outcome: createOutcome({ rubric: DEFAULT_RUBRIC, model: modelFor(store.state().models.judge) }), telemetry: monitor.telemetry }),
     telemetry: monitor.telemetry,
     ...(computers ? { computer: (task: Task) => computers.forRequest({ kind: 'user', user: `tg-${task.channel.chatId}` }) } : {}),
+    // A hand-over (a CAPTCHA the solver could not do): the live link goes to the person's own chat only, past
+    // the scrubber that keeps such links out of every other message; its span is scrubbed as always.
+    handOver: async (task: Task, link: string) => {
+      await telegram.send(
+        task.channel,
+        `${task.title}\nHere is a live link to the browser, so you can do it yourself: ${link}\nIt gives full control of that browser and works for about 15 minutes. Do not share it. When you are done, reply to my question.`,
+      );
+    },
     // What was said and done goes into the person's history, which searchHistory reads.
     onItem: (task, session, item) => void userOf(task.channel.chatId).remember(session, item).catch((err: unknown) => console.error(`Could not remember an item of task ${task.id}:`, err)),
   });

@@ -168,9 +168,11 @@ test('remedyFor: a loop remedy names the repeated action and tells the agent to 
   assert.equal(r.kind, 'course_correct');
 });
 
-test('remedyFor: a CAPTCHA is handed to the person, never retried', () => {
+test('remedyFor: a CAPTCHA is for the captcha tool; a sign-in wall goes to the person', () => {
   const r = d.remedyFor({ type: 'blocked', evidence: { kind: 'captcha' } });
-  assert.equal(r.kind, 'ask_user');
+  assert.equal(r.kind, 'course_correct');
+  assert.match(r.message, /Call captcha/);
+  assert.equal(d.remedyFor({ type: 'blocked', evidence: { kind: 'login_wall' } }).kind, 'ask_user');
 });
 
 test('remedyFor: every anomaly type has a remedy', () => {

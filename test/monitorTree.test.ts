@@ -71,7 +71,8 @@ function scriptedRouter(scripts: Record<string, Array<(req: ModelRequest) => Mod
 type Page = Pick<Observation, 'url' | 'title' | 'text' | 'elements'>;
 const home: Page = { url: 'https://shop.test/', title: 'Shop', text: 'Welcome', elements: [{ ref: 'e1', role: 'link', name: 'About' }] };
 const about: Page = { url: 'https://shop.test/about', title: 'About', text: 'We sell things', elements: [{ ref: 'e2', role: 'link', name: 'Home' }] };
-const captcha: Page = { url: 'https://shop.test/wall', title: 'Just a moment...', text: 'Checking your browser', elements: [] };
+// A sign-in wall: the supervisor asks the person to sign in (a CAPTCHA now goes to the captcha tool first).
+const captcha: Page = { url: 'https://shop.test/wall', title: 'Sign in', text: 'Log in to continue', elements: [{ ref: 'e1', role: 'textbox', name: 'Password', type: 'password' }] };
 
 /** Each session starts on `home`; navigate goes where asked, clicking e1 opens `about`, a click on e9 fails. */
 function fakeBrowser(onSession?: (sessionId: string) => void): BrowserProvider {
@@ -176,7 +177,7 @@ describe('the agent tree', () => {
     const wait = byName(spans, 'wait', 'question');
     const turn1 = byName(spans, 'turn', 'turn 1');
     assert.deepEqual([anomaly.parentSpanId, anomaly.layer, anomaly.attrs.severity, anomaly.attrs.remedy, anomaly.site], [turn1.spanId, 'runner', 'high', 'ask_user', 'shop.test']);
-    assert.deepEqual(anomaly.attrs.evidence, { kind: 'captcha', title: 'Just a moment...', url: 'https://shop.test/wall' });
+    assert.deepEqual(anomaly.attrs.evidence, { kind: 'login_wall', title: 'Sign in', url: 'https://shop.test/wall' });
     assert.deepEqual([wait.parentSpanId, wait.layer], [turn1.spanId, 'owner']);
     assert.ok(wait.startedAt >= anomaly.startedAt);
     assert.equal(summarize({ traceId: session.id, spans, task: null, now: Date.now() }).anomalies, 1);

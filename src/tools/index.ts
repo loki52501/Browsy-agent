@@ -4,6 +4,7 @@
 //   browser   navigate click type key hover drag scroll form_input upload find       worker
 //             read_page read_text screenshot zoom tabs wait, and actions (several
 //             of these in one call)
+//   browser   captcha (Notte's solver, else the person with a live link)             worker
 //   code      run_js (5 lines at most)                                               worker
 //   computer  save_page (browser family) run_script (code family), with a computer   worker
 //   you       ask_user hand_over                                                     all
@@ -12,6 +13,7 @@
 // The team family (start an agent, message it, wait) belongs to the agent module and is added there.
 import type { Tool, ToolRegistry } from '../contracts.ts';
 import { browserTools } from './browser.ts';
+import { captchaTools } from './captcha.ts';
 import { computerTools } from './computer.ts';
 import type { Telemetry } from '../monitor/Telemetry.ts';
 import type { BrowserToolOptions } from './browser.ts';
@@ -36,7 +38,7 @@ export type CoreToolOptions = BrowserToolOptions & {
 
 /** Every built-in tool. */
 export function coreTools(opts: CoreToolOptions): Tool[] {
-  return [...browserTools(opts), ...youTools(), ...readingTools(opts), ...(opts.computer ? computerTools({ telemetry: opts.telemetry }) : [])];
+  return [...browserTools(opts), ...captchaTools(), ...youTools(), ...readingTools(opts), ...(opts.computer ? computerTools({ telemetry: opts.telemetry }) : [])];
 }
 
 /** A registry that starts with the built-in tools. */

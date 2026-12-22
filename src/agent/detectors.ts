@@ -152,9 +152,11 @@ export function pageAnomaly(page: PageLike & { url?: string }): Anomaly | undefi
 
 const times = (count: unknown): string => (typeof count === 'number' ? `${count} times` : 'several times');
 const BLOCKED: Record<string, Remedy> = {
+  // The owner asked for CAPTCHAs to be solved: the captcha tool tries Notte's solver, and hands the page
+  // to the person (who gets a live link) only when it cannot.
   captcha: {
-    kind: 'ask_user',
-    message: 'The page shows a human check (CAPTCHA), which I must not solve. Please solve it in the browser or live view, then reply here so I can continue.',
+    kind: 'course_correct',
+    message: 'The page shows a human check (CAPTCHA). Call captcha and wait for it, then read the page and go on.',
   },
   login_wall: {
     kind: 'ask_user',

@@ -326,6 +326,11 @@ export class BrowsySession implements Session, TeamHost {
     return this.inbox.length > 0 ? Promise.resolve() : untilAborted(this.mail.promise, signal);
   }
 
+  /** A fresh live link to this agent's browser, for a hand-over to the person; null when it has none. */
+  async liveLink(): Promise<string | null> {
+    return (await this.browser?.liveLink?.().catch(() => null)) ?? null;
+  }
+
   stuck(): StuckReport | undefined {
     return this.stuckReport;
   }

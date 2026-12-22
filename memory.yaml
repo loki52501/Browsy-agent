@@ -20,6 +20,9 @@ next:
 
 done:
   - when: 2026-12-22
+    what: captcha tool for workers (Notte captcha_solve, else hand-over with a fresh live link in the person's chat); the supervisor's CAPTCHA remedy now points to it; hand_over also sends the link
+    proof: explore/notte/13-captcha.ts on Google's reCAPTCHA demo (success, 2553-char token; GET /sessions/{id} gives a fresh 15-minute interact link); test/captcha.test.ts 3 (link sent, never in the event log, worker goes on after the reply); npm test 444/444
+  - when: 2026-12-22
     what: Anthropic client accepts a base address ending in /v1; Settings shows each kind's default address (4822d55)
     proof: test/models.test.ts (three spellings of the base go to https://api.anthropic.com/v1/messages); tsc and web typecheck clean
   - when: 2026-12-22
@@ -134,6 +137,7 @@ blocked:
     needs: a key from the user's paid smol account
 
 decisions:
+  - (2026-12-22) Owner - CAPTCHAs: one captcha tool whose inside the agent does not see; it tries Notte's captcha_solve, and if that fails hands the page to the person with a live (interactive, ~15 min) browser link sent only to their own chat, never recorded
   - (2026-12-22) Owner - live browser view by CDP screencast (option b): view only, frames never recorded, Notte viewer link never used. Notte share tokens open no embeddable viewer (measured)
   - (2026-12-22) Owner - live service runs from its own checkout and data folder with the real bot; test runs use fake tokens and throwaway folders and never run recipe tests or tool jobs while it has a request in flight (smol - shared lease ~/.browsy/lease; Notte - ~/.browsy/live/inflight marker; bot - real token only in the live env file, removed from the dev .env). BROWSY_WATCH off for the first run. Judge openai:gpt-5.4-mini; no Anthropic key in the live env. Retention spans 30 days, payloads 14. Funnel on 443 (other app) left alone.
   - (2026-12-22) Akasa QP 1375 (11:10, Rs 8,762) lands at Jewar (DXN), not DEL: the worker's script dropped it rightly with 'New Delhi' in dest

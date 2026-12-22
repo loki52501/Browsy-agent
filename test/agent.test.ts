@@ -324,12 +324,23 @@ test('a session with browser tools gets its own browser for the turn; one withou
   assert.equal(browser.state.opened, 1);
 });
 
+test('a CAPTCHA page gets a supervisor note to call captcha, not a question to the person', async () => {
+  const browser = fakeBrowser();
+  const open = tool('navigate', () => ((browser.state.page = { url: 'https://shop.test/wall', title: 'Just a moment...', text: 'Checking your browser' }), { kind: 'ok', output: 'opened' }), { family: 'browser' });
+  const model = scripted([() => call('navigate'), () => say('I will solve it.')]);
+  const session = new BrowsyAgent(spec({ model, tools: [open] })).start('open the shop', { browser: browser.provider });
+  assert.deepEqual(await session.result(), { kind: 'done', answer: 'I will solve it.' });
+  assert.match(userTexts(model.requests[1]!).at(-1) ?? '', /^\[Supervisor\] .*Call captcha/);
+});
+
 test('a page that blocks the agent is handed to the person, and the session goes on when they reply', async () => {
   const browser = fakeBrowser();
+  // A sign-in wall: the agent never types a password, so the person signs in.
+  const wall = { url: 'https://shop.test/login', title: 'Sign in', text: 'Log in to continue', elements: [{ ref: 'e1', role: 'textbox', name: 'Password', type: 'password' }] };
   const open = tool(
     'navigate',
     () => {
-      browser.state.page = { url: 'https://shop.test/wall', title: 'Just a moment...', text: 'Checking your browser' };
+      browser.state.page = wall as typeof browser.state.page;
       return { kind: 'ok', output: 'opened' };
     },
     { family: 'browser' },
@@ -339,7 +350,7 @@ test('a page that blocks the agent is handed to the person, and the session goes
 
   const parked = await session.result();
   assert.equal(parked.kind, 'needs_you');
-  assert.match(parked.kind === 'needs_you' ? parked.question : '', /CAPTCHA/);
+  assert.match(parked.kind === 'needs_you' ? parked.question : '', /sign in/i);
   browser.state.page = { url: 'https://shop.test/', title: 'Shop', text: 'Welcome' };
   session.send('solved it');
 
