@@ -47,7 +47,7 @@ export type CoreToolOptions = BrowserToolOptions & {
 
 /** Every built-in tool. */
 export function coreTools(opts: CoreToolOptions): Tool[] {
-  return [...browserTools(opts), ...captchaTools(), ...payTools(), ...youTools(), ...readingTools(opts), ...(opts.computer ? computerTools({ telemetry: opts.telemetry }) : []), ...(opts.search ? [parallelSearchTool({ ...opts.search, telemetry: opts.telemetry })] : [])];
+  return [...browserTools(opts), ...captchaTools({ telemetry: opts.telemetry }), ...payTools(), ...youTools(), ...readingTools(opts), ...(opts.computer ? computerTools({ telemetry: opts.telemetry }) : []), ...(opts.search ? [parallelSearchTool({ ...opts.search, telemetry: opts.telemetry })] : [])];
 }
 
 /** A registry that starts with the built-in tools. */

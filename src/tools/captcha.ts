@@ -5,6 +5,7 @@
 //      chat (the runner sends it, src/runner.ts), and their reply comes back as the call's result.
 // Notte solves CAPTCHAs in the background, but only its own actions wait for that; ours drive the
 // browser over CDP, so the solve is asked for here.
+import type { Telemetry } from '../monitor/Telemetry.ts';
 import type { Tool, ToolResult } from '../contracts.ts';
 import { forgetPage } from './browser.ts';
 import { actionIdOf } from './gate.ts';
@@ -14,7 +15,7 @@ export const CAPTCHA_TOOL = 'captcha';
 const INPUTS = obj({}, []);
 const CONTINUE = 'The human check is done. Read the page and go on.';
 
-export function captchaTools(): Tool[] {
+export function captchaTools(opts: { telemetry?: Telemetry } = {}): Tool[] {
   const check: Tool['check'] = (args) => {
     const problem = mismatch(INPUTS, args);
     return problem ? { ok: false, message: problem } : { ok: true };
@@ -34,6 +35,8 @@ export function captchaTools(): Tool[] {
       if (!checked.ok) return { kind: 'error', errorClass: 'bad_args', message: checked.message };
       const actionId = actionIdOf(CAPTCHA_TOOL, args);
       const solved = ctx.browser?.solveCaptcha ? await ctx.browser.solveCaptcha().catch(() => null) : null;
+      // What Notte said goes on the tool's span (scrubbed like every span), so a failed check can be told apart from a missing one.
+      if (solved) opts.telemetry?.annotate({ solved: solved.solved, notteCode: solved.code ?? '', notteSaid: solved.message.slice(0, 200) });
       if (solved?.solved) return { kind: 'ok', output: CONTINUE };
       // The person's reply comes back to the worker as this call's result; the page they used is read fresh.
       if (ctx.browser) forgetPage(ctx.browser);
