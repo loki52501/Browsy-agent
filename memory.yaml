@@ -9,10 +9,10 @@ updated: 2026-12-22T16:30:00Z
 
 now:
   task: A-F spec (titles, memory across tasks, speed, questions/queueing, search first, asking when vague) on browsy-build; order A,B,C,D,E,F; commit each part, push when all six done, do NOT deploy (owner runs deploy-live.sh)
-  step: Live at 0363903. a04e8fb (form fields, progress notes, checkout fix, plain yes, vault logins) passed 531/531 + typecheck and is pushed to browsy-build and main; deploy waits for the owner's approval of the deploy call. Not verified - pay on a session with a vault, real Telegram deleteMessage, live log_in against real Notte. Backfill and dream job still wait for go.
+  step: Live at a04e8fb (before 0363903) - form fields, progress notes, checkout fix, plain yes, vault logins; checks passed; backup /home/admin/browsy-backups/20261222T165013Z. Not verified - pay on a session with a vault, real Telegram deleteMessage, live log_in against real Notte. Backfill and dream job still wait for go.
   facts: live Anthropic key reaches 16 models incl. claude-opus-5-6, sonnet-5-6, haiku-5-5, fable-5-2; live OpenAI key 401. Chat record measured ~302 tokens after two short tasks, cap ~2,500
   started: 2026-12-22
-  live: at 0363903; OpenAI key bad in browsy.env/models.json (owner to re-enter in Settings)
+  live: at a04e8fb; OpenAI key bad in browsy.env/models.json (owner to re-enter in Settings)
 
 next:
   - Try the real Telegram bot on the new service, and ClaudeModel live once the Anthropic limit resets (2027-01-01)
