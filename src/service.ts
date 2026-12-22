@@ -134,6 +134,7 @@ export async function startService(env: Record<string, string | undefined>, log:
         tools,
         siteNotes,
         model: modelFor(task.model),
+        ...(config.workerModel ? { workerModel: modelFor(config.workerModel) } : {}),
         outcome: createOutcome({ rubric: DEFAULT_RUBRIC, model: modelFor(store.state().models.judge) }),
         telemetry: monitor.telemetry,
         // What this chat said and did before, so a "resume" or a follow-up starts from what was found.
@@ -273,7 +274,7 @@ export async function startService(env: Record<string, string | undefined>, log:
 
   const chosen = store.state().models;
   log(`Browsy is running. Panel: ${panel.url}`);
-  log(`Browser: ${browser.name}. Lead model: ${chosen.lead.endpoint}:${chosen.lead.model}. Judge model: ${chosen.judge.endpoint}:${chosen.judge.model}.`);
+  log(`Browser: ${browser.name}. Lead model: ${chosen.lead.endpoint}:${chosen.lead.model}. Judge model: ${chosen.judge.endpoint}:${chosen.judge.model}.${config.workerModel ? ` Worker model: ${config.workerModel.endpoint}:${config.workerModel.model}.` : ''}`);
   log(paired ? 'Telegram: listening.' : 'Telegram: pairing mode. Message the bot to get your chat id.');
   log(watching ? 'Watch and fix: on.' : 'Watch and fix: off (set BROWSY_WATCH=on).');
   log(monitor.mode === 'on' ? `Monitoring: on. Read it at ${panel.url}/monitor or with: node scripts/monitor-report.ts last` : 'Monitoring: off (MONITOR=off).');

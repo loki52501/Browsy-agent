@@ -157,7 +157,7 @@ export function stuckTool(): Tool {
 /** Per team host: the workers started fresh after another was stuck, by path. */
 const retriesOf = new WeakMap<TeamHost, Set<string>>();
 
-export function teamTool(members: Agent[]): Tool {
+export function teamTool(members: Agent[], fresh: Agent[] = []): Tool {
   const roster = members.map((m) => `${m.spec.name} (${m.spec.level})`).join(', ');
   const find = (host: TeamHost, name: string): Session | undefined => host.children().find((c) => c.path === name || c.path.endsWith(`/${name}`));
   const missing = (host: TeamHost, name: string): ToolResult =>
@@ -174,7 +174,8 @@ export function teamTool(members: Agent[]): Tool {
         if (stuckRetry) return failure('ask_the_person', `${stuckRetry.path} was the fresh worker after another was stuck, and it is stuck too. Ask the person with ask_user instead of starting another.`);
         // Stuck again after an instruction: this start is the fresh worker, and the stuck one is stopped.
         const replaced = host.children().filter((c) => (c.stuck?.()?.n ?? 0) >= 2);
-        const started = startUnder(ctx, agent, call.name, call.task);
+        const chosen = replaced.length > 0 ? (fresh.find((f) => f.spec.name === agent.spec.name) ?? agent) : agent;
+        const started = startUnder(ctx, chosen, call.name, call.task);
         if (started.kind === 'later' && replaced.length > 0) {
           retries.add(started.handle);
           for (const old of replaced) old.cancel();

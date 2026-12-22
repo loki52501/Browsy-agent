@@ -49,3 +49,25 @@ test('the orchestrator can put a worker straight on a small request, with no sub
   assert.deepEqual(await session.result(), { kind: 'done', answer: 'It says Welcome.' });
   assert.deepEqual(session.children().map((child) => [child.path, child.level]), [['/root/reader', 'worker']]);
 });
+
+test('BROWSY_WORKER_MODEL: workers run on the worker model; the fresh worker after one was stuck twice runs on the lead model', async () => {
+  const lead = scriptedBy({
+    'Find kettles': [
+      () => team('start', { agent: 'worker', name: 'a', task: 'Search A' }),
+      () => team('wait'),
+      () => team('message', { name: 'a', text: 'Use the search box.' }),
+      () => team('wait'),
+      () => team('start', { agent: 'worker', name: 'b', task: 'Search B' }),
+      () => team('wait', { names: ['b'] }),
+      (req) => say(outputs(req).at(-1) ?? ''),
+    ],
+    'Search B': [() => say('two kettles')],
+  });
+  const stuck = () => call('stuck', { what: 'Search does nothing.', tried: 'everything' });
+  const cheap = scriptedBy({ 'Search A': [stuck, stuck] });
+  const session = createCrew({ tools: coreRegistry({ filesDir: '/nonexistent' }), model: lead, workerModel: cheap }).start('Find kettles', { browser: fakeBrowser().provider });
+  assert.deepEqual(await session.result(), { kind: 'done', answer: '/root/b [done] two kettles' });
+  assert.deepEqual(Object.keys(cheap.requests), ['Search A'], 'the first worker ran on the worker model');
+  assert.equal(cheap.requests['Search A']?.length, 2);
+  assert.deepEqual(Object.keys(lead.requests).sort(), ['Find kettles', 'Search B'], 'the fresh worker ran on the lead model');
+});

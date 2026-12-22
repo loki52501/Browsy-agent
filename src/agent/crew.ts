@@ -10,8 +10,10 @@ import type { BrowsySession } from './session.ts';
 export type CrewOptions = {
   /** The tools of each level: the core tools, and use_recipe for a worker on a site with recipes. */
   tools: ToolRegistry;
-  /** The model every agent of the request runs on. */
+  /** The lead model: the orchestrator's, and every agent's when workerModel is absent. */
   model: Model;
+  /** The model of subordinates and workers (BROWSY_WORKER_MODEL). A fresh worker started after one was stuck twice runs on `model`. */
+  workerModel?: Model;
   /** The checker of the orchestrator's answer. Absent: the answer goes out unchecked. */
   outcome?: Outcome;
   /** How many agents one agent may have running at the same time. More wait their turn. */
@@ -118,18 +120,22 @@ export function createCrew(opts: CrewOptions): BrowsyAgent {
   // Only the orchestrator knows the chat: its agents get what it writes in their tasks.
   const chat = opts.chat ? `\n${opts.chat}` : '';
   const computer = tools.forLevel('worker').some((tool) => tool.name === 'save_page');
-  const worker = new SiteWorker(
-    { name: 'worker', level: 'worker', instructions: instructions(computer ? [...WORKER, ...COMPUTER] : WORKER), model, tools: [...tools.forLevel('worker'), stuckTool()], team: { on: false } },
-    { telemetry },
-    tools,
-    opts.siteNotes ?? (() => []),
-  );
+  const below = opts.workerModel ?? model;
+  const workerOn = (on: Model): SiteWorker =>
+    new SiteWorker(
+      { name: 'worker', level: 'worker', instructions: instructions(computer ? [...WORKER, ...COMPUTER] : WORKER), model: on, tools: [...tools.forLevel('worker'), stuckTool()], team: { on: false } },
+      { telemetry },
+      tools,
+      opts.siteNotes ?? (() => []),
+    );
+  const worker = workerOn(below);
+  const fresh = below === model ? [] : [workerOn(model)];
   const subordinate = new BrowsyAgent(
-    { name: 'subordinate', level: 'subordinate', instructions: instructions(SUBORDINATE), model, tools: tools.forLevel('subordinate'), team: { on: true, atOnce } },
-    { telemetry, members: [worker] },
+    { name: 'subordinate', level: 'subordinate', instructions: instructions(SUBORDINATE), model: below, tools: tools.forLevel('subordinate'), team: { on: true, atOnce } },
+    { telemetry, members: [worker], fresh },
   );
   return new BrowsyAgent(
     { name: 'orchestrator', level: 'orchestrator', instructions: instructions(ORCHESTRATOR) + chat, model, tools: [...tools.forLevel('orchestrator'), ...(opts.orchestratorTools ?? [])], team: { on: true, atOnce } },
-    { telemetry, members: [subordinate, worker], ...(opts.outcome ? { outcome: opts.outcome } : {}) },
+    { telemetry, members: [subordinate, worker], fresh, ...(opts.outcome ? { outcome: opts.outcome } : {}) },
   );
 }

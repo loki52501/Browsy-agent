@@ -11,6 +11,8 @@ export type Config = {
   dataDir: string;
   browser: { kind: 'local'; headless: boolean } | { kind: 'notte'; apiKey: string };
   defaults: Record<Role, ModelChoice>;
+  /** BROWSY_WORKER_MODEL: the model of subordinates and workers. Absent: they run on the lead model. */
+  workerModel?: ModelChoice;
   /** The agents' computers: a smol machine per user, made from this image. Absent: workers have no computer. */
   computer?: { smolApiKey: string; smolBaseUrl?: string; image: string };
 };
@@ -62,6 +64,9 @@ export function readConfig(env: Env, endpoints: EndpointInfo[]): Config {
   };
   const lead = roleModel('lead', 'BROWSY_LEAD_MODEL');
   const judge = roleModel('judge', 'BROWSY_JUDGE_MODEL', lead);
+  const workerSpec = env.BROWSY_WORKER_MODEL?.trim();
+  const workerModel = workerSpec && first ? parseModelChoice(workerSpec, endpoints, first.name) : undefined;
+  if (workerSpec && !workerModel) missing.push(`BROWSY_WORKER_MODEL (could not read "${workerSpec}"; use endpoint:model)`);
 
   const wantsNotte = env.BROWSY_BROWSER ? env.BROWSY_BROWSER === 'notte' : Boolean(env.NOTTE_API_KEY);
   if (wantsNotte && !env.NOTTE_API_KEY) missing.push('NOTTE_API_KEY (BROWSY_BROWSER is notte)');
@@ -87,6 +92,7 @@ export function readConfig(env: Env, endpoints: EndpointInfo[]): Config {
       ? { kind: 'notte', apiKey: env.NOTTE_API_KEY ?? '' }
       : { kind: 'local', headless: env.BROWSY_HEADLESS !== '0' },
     defaults: { lead, judge },
+    ...(workerModel ? { workerModel } : {}),
     ...(env.SMOLMACHINES_API_KEY && env.BROWSY_COMPUTER_IMAGE
       ? { computer: { smolApiKey: env.SMOLMACHINES_API_KEY, image: env.BROWSY_COMPUTER_IMAGE, ...(env.SMOLMACHINES_BASE_URL ? { smolBaseUrl: env.SMOLMACHINES_BASE_URL } : {}) } }
       : {}),

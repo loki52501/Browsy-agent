@@ -53,6 +53,8 @@ export type AgentDeps = {
   telemetry?: Telemetry;
   /** The agents this one may start through its team tool. */
   members?: Agent[];
+  /** Started, by name, in place of a member when the start replaces a worker stuck twice: the same agent on the lead model. */
+  fresh?: Agent[];
   /** The checker for every session of this agent, until setOutcome gives a session another. */
   outcome?: Outcome;
   /** What the model reads back at each call. Absent: every item, compacted by the model near its context size. */

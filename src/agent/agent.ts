@@ -33,7 +33,7 @@ export class BrowsyAgent implements Agent {
     this.spec = spec;
     const { level } = spec;
     const worker = level === 'worker';
-    const offered = [...spec.tools, ...(spec.skills ? [skillTool(spec.skills)] : []), ...(spec.team.on ? [teamTool(deps.members ?? [])] : [])];
+    const offered = [...spec.tools, ...(spec.skills ? [skillTool(spec.skills)] : []), ...(spec.team.on ? [teamTool(deps.members ?? [], deps.fresh ?? [])] : [])];
     // A worker never gets a team tool, whatever levels the tool claims.
     const allowed = offered.filter((tool) => tool.levels.includes(level) && !(worker && tool.family === 'team'));
     const tools = allowed.filter((tool, index) => allowed.findIndex((other) => other.name === tool.name) === index);
