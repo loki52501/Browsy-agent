@@ -23,6 +23,9 @@ const INPUTS = obj(
 );
 const fail = (errorClass: string, message: string): ToolResult => ({ kind: 'error', errorClass, message });
 
+/** What a human check looks like on a page read: its words, or the frames of the usual check providers. */
+const HUMAN_CHECK = /verify you are human|i'?m not a robot|challenges\.cloudflare\.com|turnstile|recaptcha|hcaptcha/i;
+
 export function loginTools(opts: { vaults: Vaults }): Tool[] {
   const check: Tool['check'] = (args) => {
     const problem = mismatch(INPUTS, args);
@@ -63,11 +66,20 @@ export function loginTools(opts: { vaults: Vaults }): Tool[] {
         }
       }
       forgetPage(browser);
+      // A login form can carry its own human check (a "Verify you are human" box, Cloudflare Turnstile,
+      // reCAPTCHA, hCaptcha): it is solved before the press, or the press does nothing.
+      let humanCheck = 'no human check';
+      if (args.submit && HUMAN_CHECK.test(JSON.stringify(await browser.observe())) && browser.solveCaptcha) {
+        const solved = await browser.solveCaptcha().catch(() => null);
+        forgetPage(browser);
+        if (!solved?.solved) return { kind: 'error', errorClass: 'blocked', message: `The login is filled in from the vault, but the form's human check could not be solved (${solved?.message ?? 'no answer'}). Call captcha, then press ${String(args.submit)}.` };
+        humanCheck = 'its human check solved';
+      }
       if (args.submit) {
         const pressed = await browser.act({ tool: 'click', ref: String(args.submit) });
         if (!pressed.ok) return fail('not_submitted', `The login is filled in, but ${String(args.submit)} could not be pressed: ${pressed.message}`);
       }
-      return { kind: 'ok', output: `log_in: filled the login for ${host} from the person's vault${args.submit ? ' and pressed the button' : ''}. Read the page to see whether it worked.` };
+      return { kind: 'ok', output: `log_in: filled the login for ${host} from the person's vault${args.submit ? `, ${humanCheck}, and pressed the button` : ''}. Read the page to see whether it worked; if a human check is showing now, call captcha, then press the button again.` };
     },
   };
   return [tool];

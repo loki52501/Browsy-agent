@@ -271,3 +271,20 @@ test('a login is asked for as fields, goes only to the person\'s vault, its mess
   assert.match(everything(join(dataDir, 'monitor')), /log_in/, 'the spans were read');
   assert.ok(models.bodies.some((b) => b.includes('The person replied: Login saved for 127.0.0.1.')));
 });
+
+test("log_in solves the form's own human check before it presses the button", async () => {
+  const { loginTools } = await import('../src/tools/login.ts');
+  const [tool] = loginTools({ vaults: { stored: async () => 'username' } as never });
+  const order: string[] = [];
+  let solved = false;
+  const browser = {
+    observe: async () => ({ url: 'https://letterboxd.example/sign-in/', title: 'Sign in', text: solved ? 'Sign in' : 'Sign in. Verify you are human', elements: [] }),
+    vaultFill: async (field: string) => (order.push(`fill ${field}`), { ok: true }),
+    solveCaptcha: async () => (order.push('solve'), (solved = true), { solved: true, message: 'CAPTCHA solved', code: 'captcha_solved' }),
+    act: async (a: { tool: string; ref?: string }) => (order.push(`${a.tool} ${a.ref}`), { ok: true, output: 'ok' }),
+  };
+  const result = await tool!.run({ user_field: 'e1', password_field: 'e2', submit: 'e3' }, { level: 'worker', browser, chatId: 5 } as never);
+  assert.equal(result.kind, 'ok');
+  assert.deepEqual(order, ['fill username', 'fill password', 'solve', 'click e3']);
+  assert.match(result.kind === 'ok' ? result.output : '', /its human check solved/);
+});

@@ -28,8 +28,13 @@ const FIND_MAX = 500;
 /** How many times save_page scrolls to the end before it takes the page as it is, and the pause after each. */
 const HTML_SCROLLS = 60;
 const HTML_GROW_MS = 1500;
-/** The most real mouse moves along one pointer path. */
-const REAL_MOVES = 6;
+/** The most real mouse moves along one pointer path: enough that the page feels a hand's path, not a jump. */
+const REAL_MOVES = 20;
+/** A hand rests a moment on its target before it presses, and holds the button briefly. */
+const DWELL_MS: [number, number] = [60, 180];
+const HOLD_MS: [number, number] = [50, 120];
+const between = ([low, high]: [number, number]): number => low + Math.random() * (high - low);
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const READ_TEXT_CHARS = 20_000;
 /** A zoomed region is enlarged until it is about this wide, at most four times. */
 const ZOOM_WIDTH = 1280;
@@ -330,8 +335,10 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; s
     const pressAt = async (at: Point, button: 'left' | 'right' | 'middle' = 'left', count = 1): Promise<void> => {
       await moveTo(at, false, true);
       const held = { left: 1, right: 2, middle: 4 }[button];
+      if (opts.pointer) await pause(between(DWELL_MS));
       for (let n = 1; n <= count; n++) {
         await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button, buttons: held, clickCount: n });
+        if (opts.pointer) await pause(between(HOLD_MS));
         await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button, buttons: 0, clickCount: n });
       }
     };
