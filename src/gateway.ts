@@ -103,6 +103,8 @@ export function createGateway(deps: {
   judge?: Judge;
   router: Pick<ModelRouter, 'endpoints'>;
   newId?: () => TaskId;
+  /** A message that answers a change waiting for the owner's yes (Settings): what to reply, or undefined when it is not one. */
+  confirm?: (inbound: Inbound) => string | undefined;
 }): Gateway {
   const { store, channel, control, judge, router } = deps;
   const newId = deps.newId ?? (() => randomUUID() as TaskId);
@@ -141,6 +143,8 @@ export function createGateway(deps: {
     const text = textOf(inbound);
     if (!text) return;
     if (text.startsWith('/')) return command(inbound, text);
+    const confirmed = deps.confirm?.(inbound);
+    if (confirmed !== undefined) return reply(inbound, confirmed);
     const state = store.state();
     const pending = state.clarify.get(inbound.channel.chatId);
     if (pending && direct(inbound, state) === undefined) return pick(inbound, pending);

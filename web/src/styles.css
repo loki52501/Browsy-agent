@@ -369,3 +369,15 @@ hr.rule { border: 0; border-top: 1px solid var(--rule-soft); margin: 12px 0; }
 .replay-step[aria-pressed="true"] { background: var(--row-selected); }
 .replay-step[aria-current="step"] { border-left-color: var(--brick); font-weight: 600; }
 @media (max-width: 900px) { .replay { grid-template-columns: 1fr; } }
+
+/* Settings */
+.notice { border: 1px solid var(--saffron); background: var(--saffron-wash); color: var(--ink); padding: 10px 12px; border-radius: 3px; }
+.settings-roles { display: grid; gap: 10px; }
+.settings-row { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr); gap: 12px; align-items: center; }
+.settings-inputs { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.settings-inputs .input { min-width: 220px; }
+.settings-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 14px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rule-soft); }
+.settings-form label { display: grid; gap: 4px; color: var(--graphite); font-size: 12px; }
+.settings-form .settings-inputs { grid-column: 1 / -1; }
+.btn.primary { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+.btn.primary:hover { background: var(--graphite); }

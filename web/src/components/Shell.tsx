@@ -6,7 +6,10 @@ import { DEFAULT_RANGE, RANGES, rangeKey, type RangeKey } from "../lib/range.ts"
 import { href, Link, navigate, setParams, useLocation } from "../lib/router.tsx";
 
 /** The screens ported so far. The rest of CATScan (Overview, Models, Tools, Channels, Store, System) joins here. */
-const NAV = [{ path: "/monitor/traces", label: "Traces" }] as const;
+const NAV = [
+  { path: "/monitor/traces", label: "Traces" },
+  { path: "/monitor/settings", label: "Settings" },
+] as const;
 
 type Theme = "light" | "dark";
 

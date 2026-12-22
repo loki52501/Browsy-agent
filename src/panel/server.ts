@@ -1,5 +1,12 @@
 // The monitoring panel: one HTML page plus a small JSON and Server-Sent Events API over the event store,
 // and CATScan's screens (the web/ package's build) at /monitor over its read API at /monitor/api.
+import type { EndpointInput, EndpointView, PendingView } from '../settings/endpoints.ts';
+
+/** What the panel needs of Settings. view() never holds a key. */
+export interface PanelSettings {
+  view(): { endpoints: EndpointView[]; roles: Record<string, unknown>; pending: PendingView | null; owner: boolean };
+  propose(input: EndpointInput): Promise<{ ok: true; pending: PendingView } | { ok: false; error: string }>;
+}
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -58,6 +65,8 @@ export async function startPanel(opts: {
   monitor?: MonitorApi;
   /** The folder of CATScan's built screens, served at /monitor. Default web/dist. */
   screens?: string;
+  /** The Settings screen's API: endpoints (keys never returned) and a change held for the owner's yes. */
+  settings?: PanelSettings;
 }): Promise<{ url: string; close(): Promise<void> }> {
   const { store, control, router } = opts;
   const host = opts.host ?? '127.0.0.1';
@@ -148,6 +157,25 @@ export async function startPanel(opts: {
         return json(res, 200, store.events({ taskId, afterSeq }));
       }
       if (path === '/api/stream') return stream(req, res, url);
+    }
+
+    if (path === '/api/settings' && req.method === 'GET') {
+      return opts.settings ? json(res, 200, opts.settings.view()) : json(res, 404, { error: 'Settings are not available here.' });
+    }
+    if (path === '/api/settings/endpoints' && req.method === 'POST') {
+      if (!opts.settings) return json(res, 404, { error: 'Settings are not available here.' });
+      // A write must come from the panel's own page: a browser always sends Origin on a POST.
+      if (!req.headers.origin) return json(res, 403, { error: 'Send this from the Settings screen.' });
+      const body = (await readJson(req)) as Record<string, unknown> | null;
+      if (!body || typeof body !== 'object') return json(res, 400, { error: 'Send JSON {"name", "kind", "baseUrl"?, "key"?}.' });
+      const input: EndpointInput = {
+        name: String(body.name ?? ''),
+        kind: body.kind === 'anthropic' ? 'anthropic' : body.kind === 'openai' ? 'openai' : ('' as never),
+        ...(body.baseUrl === undefined ? {} : { baseUrl: body.baseUrl === null ? null : String(body.baseUrl) }),
+        ...(typeof body.key === 'string' ? { key: body.key } : {}),
+      };
+      const result = await opts.settings.propose(input);
+      return result.ok ? json(res, 202, { pending: result.pending }) : json(res, 400, { error: result.error });
     }
 
     if (req.method === 'POST') {

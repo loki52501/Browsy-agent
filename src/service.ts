@@ -14,7 +14,7 @@ import { openUserMemory, type UserStore } from './memory/userMemory.ts';
 import { ChatModel } from './models/chatModel.ts';
 import { ClaudeModel } from './models/claudeModel.ts';
 import { knownPrice, OPENAI_PRICE_TABLE } from './models/prices.ts';
-import { createRouter, endpointOf, endpointsFromEnv, modelJudge } from './models/router.ts';
+import { endpointOf, modelJudge } from './models/router.ts';
 import { createMonitor } from './monitor/index.ts';
 import { startPanel } from './panel/server.ts';
 import { createRunner } from './runner.ts';
@@ -25,6 +25,8 @@ import { createFixer, FIXER_INSTRUCTIONS, FIXER_OUTPUT } from './watch/fixer.ts'
 import { siteKey } from './recipes/check.ts';
 import { createRedactor } from './redact.ts';
 import { replayDirOf } from './monitor/replays.ts';
+import { bookRouter, openEndpointBook } from './settings/endpoints.ts';
+import type { PanelSettings } from './panel/server.ts';
 import { createComputers } from './computer/computers.ts';
 import { sharedLease } from './computer/fileLease.ts';
 import { markInFlight } from './live.ts';
@@ -47,8 +49,9 @@ export type Service = {
 
 /** Wires every part from environment values. The only place that knows all of them. */
 export async function startService(env: Record<string, string | undefined>, log: (line: string) => void = console.log): Promise<Service> {
-  const endpoints = endpointsFromEnv(env);
-  const models = createRouter(endpoints);
+  // The model endpoints and keys: BROWSY_MODELS_FILE (mode 600) once Settings has changed one, else the env keys.
+  const book = openEndpointBook({ env, ...(env.BROWSY_MODELS_FILE ? { file: env.BROWSY_MODELS_FILE } : {}) });
+  const models = bookRouter(book);
   const config = readConfig(env, models.endpoints());
 
   const eventLog = openStore({ file: join(config.dataDir, 'events.jsonl'), defaults: config.defaults });
@@ -83,7 +86,8 @@ export async function startService(env: Record<string, string | undefined>, log:
   const modelFor = (choice: ModelChoice): Model => {
     const kind = models.endpoints().find((endpoint) => endpoint.name === choice.endpoint)?.kind;
     if (kind === 'anthropic') {
-      const claude = new ClaudeModel({ apiKey: env.ANTHROPIC_API_KEY ?? '', baseUrl: env.BROWSY_ANTHROPIC_BASE_URL || undefined, model: choice.model, price: price(choice.model) });
+      const endpoint = book.configOf(choice.endpoint);
+      const claude = new ClaudeModel({ apiKey: endpoint?.key ?? '', baseUrl: endpoint?.baseUrl || undefined, model: choice.model, price: price(choice.model) });
       return monitor.model(claude, choice.endpoint);
     }
     return new ChatModel({ endpoint: endpointOf(router, choice.endpoint), model: choice.model, price: price(choice.model) });
@@ -133,7 +137,41 @@ export async function startService(env: Record<string, string | undefined>, log:
   const scrub = createRedactor(env);
   const channel: typeof telegram = { ...telegram, run: (on, signal) => telegram.run(on, signal), openThread: (chat, title) => telegram.openThread(chat, title), send: (to, text, opts) => telegram.send(to, scrub(text), opts) };
   const judge = modelJudge((req) => router.complete(store.state().models.judge, req));
-  const gateway = createGateway({ store, channel, control: runner, judge, router });
+  // Settings: a key or base address change waits for the owner's yes in Telegram. The owner is the first allowed chat.
+  const owner = config.allowedChatIds[0];
+  let askedAt: number | undefined;
+  const confirm = (inbound: Inbound): string | undefined => {
+    if (!book.pending() || owner === undefined || inbound.channel.chatId !== owner) return undefined;
+    const said = inbound.text.trim().toLowerCase();
+    const answering = inbound.replyToMessageId !== undefined && inbound.replyToMessageId === askedAt;
+    const waitingTask = [...store.state().tasks.values()].some((t) => t.status === 'waiting_user');
+    if (!answering && waitingTask) return undefined;
+    if (/^(yes|y|yep|apply)\b/.test(said)) {
+      const applied = book.confirm();
+      return applied ? `Applied: ${applied.name} (${applied.kind}). The next model call uses it.` : 'Nothing to apply: the change waited more than 10 minutes and was dropped.';
+    }
+    if (/^(no|n|cancel)\b/.test(said) || answering) {
+      book.drop();
+      return 'Not applied. The endpoint stays as it was.';
+    }
+    return undefined;
+  };
+  const settings: PanelSettings = {
+    view: () => ({ endpoints: book.list(), roles: store.state().models, pending: book.pending(), owner: owner !== undefined }),
+    async propose(input) {
+      if (owner === undefined) return { ok: false, error: 'No Telegram chat is allowed (TELEGRAM_ALLOWED_CHAT_IDS), so a change cannot be confirmed.' };
+      const asked = book.propose(input);
+      if (!asked.ok) return asked;
+      try {
+        askedAt = (await channel.send({ kind: 'telegram', chatId: owner }, asked.ask)).messageId;
+      } catch (error) {
+        book.drop();
+        return { ok: false, error: `Telegram could not be reached to ask you: ${error instanceof Error ? error.message : String(error)}` };
+      }
+      return { ok: true, pending: asked.pending };
+    },
+  };
+  const gateway = createGateway({ store, channel, control: runner, judge, router, confirm });
   // After the gateway listens, so the person hears about each task the restart stopped.
   runner.recover();
   // BROWSY_LIVE=1 (the live service only): a marker while any request is in flight, so tool jobs,
@@ -142,7 +180,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   const inFlight = (): number => [...store.state().tasks.values()].filter((task) => !TERMINAL.includes(task.status)).length;
   const unmark = live ? store.subscribe(() => markInFlight(inFlight(), env)) : () => undefined;
   if (live) markInFlight(inFlight(), env);
-  const panel = await startPanel({ store, control: runner, router, port: config.panelPort, trustedHosts: config.panelHosts, monitor: monitor.api });
+  const panel = await startPanel({ store, control: runner, router, port: config.panelPort, trustedHosts: config.panelHosts, monitor: monitor.api, settings });
 
   // BROWSY_WATCH=on: the watch monitor reads each span as it lands and judges a task once its answer
   // has gone out; then the fixer takes each open flag of that task. Both work from their own queues,
