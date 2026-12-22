@@ -59,23 +59,29 @@ const asker = (question = 'How many people?') =>
 
 // ---------- 16: only a direct reply approves a stop ----------
 
-test('a yes that is not a reply never approves a pay stop: the question is asked again, and only a reply to it pays', async () => {
+test('with one question open, a plain yes approves the stop; with two tasks open it is asked again and only a reply pays', async () => {
   const paid: string[] = [];
   const { runner, create, task, until, events } = setup(() => payer(paid));
   const id = create('a');
   runner.start(id);
   await until(() => task(id)?.status === 'waiting_user', 'waiting');
   runner.deliver(id, 'yes');
-  await tick();
-  assert.deepEqual(paid, []);
-  const asked = events(id, 'task.asked');
-  assert.equal(asked.length, 2);
-  assert.deepEqual(asked.at(-1), { ...asked.at(-1), question: 'Pay $12?', replyToApprove: true });
-  assert.equal(task(id)?.status, 'waiting_user');
-  runner.deliver(id, 'yes', { direct: true });
   await runner.idle();
-  assert.deepEqual(paid, ['pay-1']);
-  assert.equal(task(id)?.answer, 'paid');
+  assert.deepEqual(paid, ['pay-1'], 'one open task, one question: a plain yes is that yes');
+
+  const two: string[] = [];
+  const other = setup(() => payer(two));
+  const [x, y] = [other.create('x'), other.create('y')];
+  other.runner.start(x);
+  other.runner.start(y);
+  await other.until(() => other.task(x)?.status === 'waiting_user' && other.task(y)?.status === 'waiting_user', 'both waiting');
+  other.runner.deliver(x, 'yes');
+  await tick();
+  assert.deepEqual(two, [], 'two open tasks: a yes that is not a reply pays nothing');
+  assert.deepEqual(other.events(x, 'task.asked').at(-1), { ...other.events(x, 'task.asked').at(-1), question: 'Pay $12?', replyToApprove: true });
+  other.runner.deliver(x, 'yes', { direct: true });
+  await other.until(() => two.length === 1, 'paid after the reply');
+  void events;
 });
 
 test('the resolver never lets the judge place a bare yes when two tasks are open, even a confident judge', async () => {

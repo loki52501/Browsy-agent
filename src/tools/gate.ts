@@ -39,6 +39,12 @@ const PAYS_ANYWHERE = [
 /** These names take the money only where the page shows card fields or a payment frame. */
 const PAYS_ON_A_PAYMENT_PAGE = /\b(buy|purchase|order|book|reserve|subscribe|donate|continue|confirm|submit|proceed|complete|finish|check ?out|next|done|upgrade|join|start)\b/;
 
+/**
+ * These move to the checkout (or to its payment step) and take no money, even on a page with a payment
+ * frame: only the final payment needs the person's yes. A name that also pays anywhere still stops.
+ */
+const GOES_TO_CHECKOUT = /^((continue|proceed|go|skip|move|no skip)( on)? to (the )?(secure )?(checkout|payment|cart|basket|bag)|(view|go to) (cart|basket|bag)|(secure )?check ?out( now)?)$/;
+
 /** Roles that are chosen or filled, not pressed: picking "Pay later" from a list is not paying. */
 const NOT_PRESSED = new Set(['textbox', 'searchbox', 'combobox', 'checkbox', 'radio', 'option', 'switch', 'slider', 'tab']);
 
@@ -51,7 +57,8 @@ function pressPays(element: ElementFacts, onPaymentPage: boolean): boolean {
   if (NOT_PRESSED.has(element.role)) return false;
   // Text that is not a control counts only when it is short enough to be a button's face.
   if (!element.role && element.name.length > 30) return false;
-  return paysAnywhere(element.name) || (onPaymentPage && PAYS_ON_A_PAYMENT_PAGE.test(plain(element.name)));
+  if (paysAnywhere(element.name)) return true;
+  return onPaymentPage && !GOES_TO_CHECKOUT.test(plain(element.name)) && PAYS_ON_A_PAYMENT_PAGE.test(plain(element.name));
 }
 
 const describe = (element: ElementFacts): string => `${element.role || element.tag} "${element.name}"`;

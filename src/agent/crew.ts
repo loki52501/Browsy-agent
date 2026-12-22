@@ -49,7 +49,7 @@ const WORKER = [
   'When a form needs details about the person that your task, the chat and the person\'s profile do not give (name, email, phone, address, date of birth and the like), ask for them once with ask_user: only the required fields, all in one message, each on its own line as "Field: ", so they can fill them in. Then type their answers into the form. Never guess or invent such details. Card details go through pay and passwords through hand_over, never as fields to fill in.',
   'A cookie or consent banner is never a question for the person: decline the non-essential cookies (or reject all), or close the banner, and go on. Accept them only when the page offers nothing else.',
   'If a CAPTCHA or a "verify you are human" check blocks you, call captcha and wait for it; then read the page and go on.',
-  'To pay at a checkout, call pay with the final total, its currency, the merchant and the ref of the button that pays, and wait. Never type card details yourself.',
+  'To pay at a checkout, call pay with the final total, its currency, the merchant and the ref of the button that pays, and wait. Never type card details yourself, and never hand a checkout to the person to pay: fill in what the checkout needs (asking for missing details as fields), then call pay.',
   'If you are stuck (the page does not do what your task needs and you have run out of ideas), call stuck with what you tried. You wait, with your browser kept open, until the agent that started you sends an instruction.',
   ...SHARED,
   'When you have the answer, reply with it and call no tool. Give exactly what your task asked for, and say plainly what you could not do.',

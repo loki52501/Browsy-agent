@@ -40,9 +40,10 @@ type Reading = 'approve' | 'reject' | 'answer' | 'steer' | 'ask_again';
  * in the task's thread) can let a stop through; anything that is clearly not an answer steers the task
  * and leaves the question open. When unsure, the question stays open.
  */
-function reading(asked: PendingAction, text: string, direct: boolean, onlyOpen: boolean): Reading {
+function reading(asked: PendingAction, text: string, direct: boolean, onlyOpen: boolean, onlyQuestion: boolean): Reading {
   if (asked.reason === 'question') return direct || (onlyOpen && answerLike(text)) ? 'answer' : 'steer';
-  if (!direct) return yesLike(text) ? 'ask_again' : 'steer';
+  // With one question open in the chat (one open task, one waiting action), a plain yes can only mean it.
+  if (!direct) return yesLike(text) ? (onlyOpen && onlyQuestion ? 'approve' : 'ask_again') : 'steer';
   return yesLike(text) ? 'approve' : noLike(text) ? 'reject' : 'steer';
 }
 
@@ -234,7 +235,7 @@ export function createRunner(deps: {
       if (!asked) return session.send(text);
       const task = store.state().tasks.get(taskId);
       const onlyOpen = [...store.state().tasks.values()].filter((t) => t.channel.chatId === task?.channel.chatId && !TERMINAL.includes(t.status)).length === 1;
-      const said = reading(asked, text.trim(), opts.direct === true, onlyOpen);
+      const said = reading(asked, text.trim(), opts.direct === true, onlyOpen, session.waiting().length === 1);
       if (said === 'ask_again') {
         store.append({ type: 'task.asked', taskId, question: asked.question, replyToApprove: true });
         return;
