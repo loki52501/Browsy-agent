@@ -41,7 +41,7 @@ import type {
   Turn,
   Usage,
 } from '../contracts.ts';
-import { siteOf } from '../monitor/model.ts';
+import { browserWhere, siteOf } from '../monitor/model.ts';
 import { NOOP_TELEMETRY, type Telemetry } from '../monitor/Telemetry.ts';
 import { detect, effectOf, pageAnomaly, remedyFor, sigOf } from './detectors.ts';
 import { TeamRefusal, type TeamContext, type TeamHost } from './team.ts';
@@ -626,7 +626,7 @@ export class BrowsySession implements Session, TeamHost {
   /** A call that never reached a tool: not a tool, or refused by the tool's own check. */
   private async refuse(turn: LiveTurn, call: ToolCallItem, status: 'error' | 'blocked', result: Failure, notes: string[]): Promise<ToolResult> {
     const at = this.now();
-    this.telemetry.record({ kind: 'tool', name: call.name, startedAt: at, endedAt: at, status, error: result.message, attrs: this.who() });
+    this.telemetry.record({ kind: 'tool', name: call.name, startedAt: at, endedAt: at, status, error: result.message, attrs: { ...this.who(), callId: call.id } });
     const record: StepRecord = { i: turn.records.length + 1, tool: call.name, sig: sigOf(call.name, call.args), ok: false, mutating: true, effect: 'none', fpAfter: '', urlAfter: this.page?.url ?? '', errorClass: result.errorClass };
     await this.judge(turn, record, call, undefined, notes);
     return result;
@@ -637,7 +637,9 @@ export class BrowsySession implements Session, TeamHost {
     const before = this.page;
     // A recipe drives the browser too, so the page is read after it as after any browser tool.
     const browser = tool.family === 'browser' || tool.family === 'recipe' ? this.browser : undefined;
-    const ran = await this.telemetry.span({ kind: 'tool', name: tool.name, site: siteOf(before?.url), attrs: this.who() }, async (span): Promise<{ result: ToolResult; record?: StepRecord; after?: Observation }> => {
+    // A browser tool runs in the worker's browser: its span says which one, for CATScan's lanes.
+    const where = browser ? browserWhere(this.provider?.name ?? '', browser.sessionId) : undefined;
+    const ran = await this.telemetry.span({ kind: 'tool', name: tool.name, site: siteOf(before?.url), attrs: { ...this.who(), callId: call.id, ...(where ? { where } : {}) } }, async (span): Promise<{ result: ToolResult; record?: StepRecord; after?: Observation }> => {
       const ctx: TeamContext = { session: this.id, path: this.path, level: this.level, signal, team: this, ...(this.browser ? { browser: this.browser } : {}), ...(this.computer ? { computer: this.computer } : {}), ...(approved ? { approved } : {}) };
       const result = await untilAborted(tool.run(call.args, ctx), signal).catch((error): ToolResult => {
         signal.throwIfAborted();

@@ -338,3 +338,17 @@ pre.json + .io-head { margin-top: 14px; }
 
 hr.rule { border: 0; border-top: 1px solid var(--rule-soft); margin: 12px 0; }
 :root[data-theme="dark"] .cats-strip .seg-l:not(.owner) { color: #17130f; }
+
+/* Machines: one lane per machine the request ran on. */
+.lanes .tl-row { cursor: default; height: 28px; }
+.lane-label .name { font-weight: 600; }
+.lane-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--graphite); }
+.lane-dot.lane-service { background: var(--l-store); }
+.lane-dot.lane-model { background: var(--l-ai); }
+.lane-dot.lane-browser { background: var(--l-tools); }
+.lane-dot.lane-smol { background: var(--saffron); }
+.lane-bar { border: 0; padding: 0; cursor: pointer; top: 8px; }
+.lane-bar[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 1px; z-index: 1; }
+.lane-bar:focus-visible { outline: 2px solid var(--ink); }
+.tl-bar[data-open] { background-image: repeating-linear-gradient(90deg, transparent 0 6px, color-mix(in srgb, var(--sheet) 45%, transparent) 6px 9px); }
+.lane-now { position: absolute; top: 2px; bottom: 2px; width: 2px; background: var(--brick); opacity: 0.7; }

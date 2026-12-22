@@ -4,6 +4,7 @@ import { agentRoleOf, anomalyOf, promptOf, type Anomaly } from "../api/parse.ts"
 import type { SpanDetailResponse, SpanRecord, TraceDetailResponse } from "../api/types.ts";
 import { CatsStrip } from "../components/CatsStrip.tsx";
 import { JsonView } from "../components/Code.tsx";
+import { Lanes } from "../components/Lanes.tsx";
 import { ErrorState, ExportMenu, Loaded, Loading, Metrics, Sheet, Status, Tabs, Tag } from "../components/ui.tsx";
 import { agentRows } from "../lib/agents.ts";
 import { LAYERS, ROLES } from "../lib/domain.ts";
@@ -166,6 +167,11 @@ function TraceView({ d, selected }: { d: TraceDetailResponse; selected: string |
           { label: "Cost", value: usd(t.costUsd), sub: `${usd(t.afterAnswerCostUsd)} after the answer` },
         ]}
       />
+      <Sheet title="Machines" aside="where each step ran, in time order: click a bar for its span" flush>
+        <div className="timeline">
+          <Lanes spans={d.spans} t0={t0} total={total} selected={selected} onSelect={select} now={d.live ? Date.now() : null} />
+        </div>
+      </Sheet>
       <AgentTable spans={d.spans} selected={selected} />
       <div className="trace-layout">
         <Sheet title="Timeline" aside={`${num(d.spans.length)} spans, ${t.turns} turns, ${t.agents} agents, ${t.scripts} code actions`} flush>

@@ -99,7 +99,7 @@ type Out = string | undefined | { output?: string; data: unknown };
  * target and can open and switch tabs. If the session cannot be set up, `onClose` still runs, so the
  * caller's cleanup happens on every path.
  */
-export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; onClose?: () => Promise<void>; pointer?: PointerStyle }): Promise<PageSession> {
+export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; sessionId?: string; onClose?: () => Promise<void>; pointer?: PointerStyle }): Promise<PageSession> {
   let cdp: CdpClient | undefined;
   try {
     cdp = await connectCdp(opts.cdpUrl);
@@ -583,6 +583,7 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
 
     const session: PageSession = {
       liveViewUrl: opts.liveViewUrl,
+      ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
 
       async observe(): Promise<PageRead> {
         for (let attempt = 0; ; attempt++) {

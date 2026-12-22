@@ -87,6 +87,8 @@ export type ActResult =
 
 export interface BrowserSession {
   readonly liveViewUrl?: string;
+  /** The provider's id for this browser (a Notte session id): where its spans ran, and the handle to its replay. */
+  readonly sessionId?: string;
   observe(): Promise<Observation>;
   act(action: Action): Promise<ActResult>;
   close(): Promise<void>;
@@ -299,6 +301,8 @@ export type ComputerScript = { language: 'python' | 'node' | 'sh'; script: strin
 export interface AgentComputer {
   /** Rejects with the reason when the computer cannot be had now (the machine is busy, or smol is out of reach). */
   get(): Promise<{
+    /** The smol machine and its owner's key (a hash, never the user's id): where the work ran. */
+    machine?: { id: string; owner: string };
     folder(session: string): string;
     run(session: string, script: ComputerScript): Promise<{ stdout: string; stderr: string; exitCode: number; durationMs: number }>;
     putFile(path: string, body: string | Uint8Array): Promise<void>;

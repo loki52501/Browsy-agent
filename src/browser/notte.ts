@@ -46,9 +46,11 @@ export function notteBrowser(opts: { apiKey: string; baseUrl?: string; pointer?:
       const started = await startNotteSession({ apiKey: opts.apiKey, baseUrl: opts.baseUrl, proxies: opts.proxies, signal });
       // The id is the only handle to the replay video, steps and files after the browser stops.
       opts.onSession?.(started.sessionId);
+      // The viewer_url is an interactive capability (it can drive and close the browser): it is never kept,
+      // recorded or shown. The session id is what CATScan uses, for the lane and the replay.
       return cdpSession({
         cdpUrl: started.cdpUrl,
-        liveViewUrl: started.viewerUrl,
+        sessionId: started.sessionId,
         onClose: started.stop,
         ...(opts.pointer === false ? {} : { pointer: { label: session?.label ?? 'Browsy', color: POINTER_COLOR } }),
       });

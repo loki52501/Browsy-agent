@@ -107,8 +107,8 @@ export function createComputers(opts: ComputerOptions): Computers {
     const key = ownerKey(owner);
     const [found] = await smol.list(`${OWNER}=${key}`);
     if (!found) {
-      return step('computer create', { owner: key }, () =>
-        smol.create({
+      return telemetry.span({ kind: 'engine', name: 'computer create', attrs: { owner: key } }, async (span) => {
+        const made = await smol.create({
           name: `browsy-${key}`,
           source: opts.image,
           resources: opts.resources ?? { cpus: 1, memoryMb: 1024 },
@@ -116,11 +116,13 @@ export function createComputers(opts: ComputerOptions): Computers {
           labels: { [LABEL]: 'computer', [OWNER]: key },
           idleAction: 'pause',
           autoStopSeconds: IDLE_PAUSE_S,
-        }),
-      );
+        });
+        span.set({ where: `smol:${made.id}`, machine: made.id });
+        return made;
+      });
     }
     if (found.state === 'paused') {
-      await step('computer resume', { owner: key, machine: found.id }, () => smol.resume(found.id));
+      await step('computer resume', { owner: key, machine: found.id, where: `smol:${found.id}` }, () => smol.resume(found.id));
       void dropCheckpoints(found.id);
     }
     // A stopped machine starts on its next exec (about 5 s).
@@ -178,10 +180,10 @@ export function createComputers(opts: ComputerOptions): Computers {
   const end = async (owner: Owner, entry: Held): Promise<void> => {
     const key = ownerKey(owner);
     try {
-      if (owner.kind === 'job') await step('computer delete', { owner: key, machine: entry.machine.id }, () => smol.remove(entry.machine.id).then(() => undefined));
+      if (owner.kind === 'job') await step('computer delete', { owner: key, machine: entry.machine.id, where: `smol:${entry.machine.id}` }, () => smol.remove(entry.machine.id).then(() => undefined));
       else {
         if (entry.folders.size > 0) await exec(entry.machine, { command: ['rm', '-rf', ...entry.folders] }).catch(() => undefined);
-        await step('computer pause', { owner: key, machine: entry.machine.id }, () => smol.pause(entry.machine.id));
+        await step('computer pause', { owner: key, machine: entry.machine.id, where: `smol:${entry.machine.id}` }, () => smol.pause(entry.machine.id));
       }
     } finally {
       entry.release();
@@ -242,6 +244,7 @@ export function createComputers(opts: ComputerOptions): Computers {
             const computer = await self.for(owner, call);
             used = true;
             return {
+              machine: { id: computer.machineId, owner: key },
               // A session that asks for its folder is one whose folder this request deletes at the end.
               folder: (session: string) => (sessions.add(session), computer.folder(session)),
               run: (session: string, script: Script) => (sessions.add(session), computer.run(session, script)),

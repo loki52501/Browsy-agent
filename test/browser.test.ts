@@ -115,12 +115,13 @@ async function fakeNotte(cdpUrl: string | undefined) {
   return { seen, baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise((r) => server.close(r)) };
 }
 
-test('notteBrowser: starts a session, drives its cdp_url, shows its viewer and stops it on close', { skip }, async () => {
+test('notteBrowser: starts a session, drives its cdp_url, keeps its session id but never its interactive viewer link, and stops it on close', { skip }, async () => {
   const chrome = await launchChrome({ tempDir });
   const notte = await fakeNotte(chrome.cdpUrl);
   try {
     const session = await notteBrowser({ apiKey: 'nk-test', baseUrl: notte.baseUrl }).open();
-    assert.equal(session.liveViewUrl, 'https://viewer.test/s-1');
+    assert.equal(session.liveViewUrl, undefined, 'the viewer link gives control of the browser: it is never kept');
+    assert.equal(session.sessionId, 's-1');
     await session.act({ tool: 'navigate', url: site.url + '/about' });
     assert.equal((await session.observe()).title, 'About');
     await session.close();

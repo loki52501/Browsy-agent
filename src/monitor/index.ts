@@ -183,7 +183,8 @@ export async function createMonitor(opts: MonitorOptions): Promise<Monitor> {
     stamp: () => {
       const settings = opts.settings?.() ?? {};
       const settingsHash = createHash('sha256').update(stableJson(settings)).digest('hex').slice(0, 12);
-      return { codeVersion, settingsHash, settings };
+      // The service's machine, for CATScan's lanes: BROWSY_HOST_LABEL (such as "AWS t3.medium"), else the host name.
+      return { codeVersion, settingsHash, settings, where: `service:${opts.env.BROWSY_HOST_LABEL || os.hostname()}` };
     },
     sink: (span, payload) => {
       recorder.push({ span, payload });

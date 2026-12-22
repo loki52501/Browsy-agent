@@ -32,6 +32,10 @@ const RUN_INPUTS = obj(
 );
 const LANGUAGES = ['python', 'node', 'sh'] as const;
 
+/** The span's place: the smol machine, and its owner's key. */
+const whereOf = (machine: { id: string; owner: string } | undefined) => (machine ? { where: `smol:${machine.id}`, machine: machine.id, owner: machine.owner } : {});
+/** The saved pages a script names, so CATScan can link it to the save_page that made each. */
+const filesNamed = (script: string): string[] => [...new Set([...script.matchAll(/pages\/[A-Za-z0-9_-]+\.html/g)].map((m) => m[0]))];
 const fileName = (name: string): string => name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'page';
 const unavailable = (error: unknown): ToolResult => ({
   kind: 'error',
@@ -79,7 +83,7 @@ export function computerTools(opts: { telemetry?: Telemetry } = {}): Tool[] {
       if (bytes > PAGE_BYTES) return { kind: 'error', errorClass: 'too_big', message: `The page is ${Math.round(bytes / 1048576)} MB, more than the 8 MB a saved page may be. Read it the ordinary way.` };
       const path = `pages/${fileName(String(args.name))}.html`;
       try {
-        await telemetry.span({ kind: 'engine', name: 'computer save', attrs: { path, bytes, url } }, () => computer.putFile(`${computer.folder(ctx.session)}/${path}`, html));
+        await telemetry.span({ kind: 'engine', name: 'computer save', attrs: { path, bytes, url, ...whereOf(computer.machine) } }, () => computer.putFile(`${computer.folder(ctx.session)}/${path}`, html));
       } catch (error) {
         return unavailable(error);
       }
@@ -115,7 +119,7 @@ export function computerTools(opts: { telemetry?: Telemetry } = {}): Tool[] {
       // A span per command: the first 200 characters on the span, the whole script in its payload.
       type Ran = { stdout: string; stderr: string; exitCode: number; durationMs: number };
       const ran: Ran | { failed: unknown } = await telemetry
-        .span<Ran>({ kind: 'engine', name: 'computer run', attrs: { language, command: script.slice(0, SHOWN), timeoutSeconds } }, async (span) => {
+        .span<Ran>({ kind: 'engine', name: 'computer run', attrs: { language, command: script.slice(0, SHOWN), timeoutSeconds, files: filesNamed(script), ...whereOf(computer.machine) } }, async (span) => {
           const result = await computer.run(ctx.session, { language, script, timeoutSeconds });
           span.set({ exitCode: result.exitCode, ms: result.durationMs, outputBytes: Buffer.byteLength(result.stdout) });
           span.payload({ input: { language, script }, output: { exitCode: result.exitCode, stdout: result.stdout.slice(0, OUTPUT_BYTES), stderr: result.stderr.slice(-2000) } });

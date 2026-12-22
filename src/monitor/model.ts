@@ -46,6 +46,12 @@ export function siteOf(url: string | null | undefined): string | null {
   }
 }
 
+/**
+ * Where a span ran, in attrs.where: "service:<host>", "notte:<session id>", "chrome:<host>" (a local
+ * browser on the service's machine) or "smol:<machine id>". A model call's place is its provider and model.
+ */
+export const browserWhere = (provider: string, sessionId?: string): string => (sessionId ? `${provider}:${sessionId}` : `chrome:local`);
+
 /** Calls made after the answer went out are costed apart. */
 export type SpanPhase = 'answer' | 'after_answer';
 
