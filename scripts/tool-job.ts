@@ -1,6 +1,6 @@
-// One tool job, end to end: Claude Code headless in a fresh smol machine writes a learned tool, and
+// One tool job, end to end: Claude Code headless in a fresh smol machine writes a recipe, and
 // Browsy's own test decides whether it is published on trial. The part D trial is the default job:
-// a trivial tool for the public test site.
+// a trivial recipe for the public test site.
 //
 //   node scripts/tool-job.ts            the trial
 //   node scripts/tool-job.ts --check    only checks the setup: image, credential and its hosts, keys; changes nothing
@@ -9,14 +9,14 @@
 // Reads from .env: SMOLMACHINES_API_KEY, NOTTE_API_KEY, BROWSY_TOOL_IMAGE (the reference
 // scripts/smol-image.ts printed), BROWSY_TOOL_CREDENTIAL (default claude-oauth), BROWSY_TOOL_MEMORY_MB
 // (default 2048), BROWSY_TOOL_MODEL (Claude Code's default when unset), BROWSY_DATA_DIR (default data).
-// The job's trace goes to <data>/monitor, so the Trace screen shows it; the tool goes to the library.
+// The job's trace goes to <data>/monitor, so the Trace screen shows it; the recipe goes to the library.
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { notteBrowser, startNotteSession } from '../src/browser/notte.ts';
 import { smolClient } from '../src/jobs/smol.ts';
 import { runToolJob, type ToolJobSpec } from '../src/jobs/toolJob.ts';
 import { createMonitor } from '../src/monitor/index.ts';
-import { openToolLibrary } from '../src/watch/library.ts';
+import { openRecipeLibrary } from '../src/recipes/library.ts';
 
 process.loadEnvFile(new URL('../.env', import.meta.url));
 const env = process.env;
@@ -54,7 +54,7 @@ if (process.argv.includes('--check')) {
 const job: ToolJobSpec = {
   id: randomUUID().slice(0, 8),
   site: 'the-internet.herokuapp.com',
-  toolName: 'open_example',
+  name: 'open_example',
   goal: 'Open one of the examples listed on the home page by its link text (an input such as "Checkboxes"), and return the heading and text of the page it opens.',
   startUrl: 'https://the-internet.herokuapp.com/',
 };
@@ -68,12 +68,12 @@ const result = await runToolJob(job, {
   resources: { cpus: 1, memoryMb: Number(env.BROWSY_TOOL_MEMORY_MB) || 2048 },
   testBrowser: () => startNotteSession({ apiKey: env.NOTTE_API_KEY! }),
   browser: notteBrowser({ apiKey: env.NOTTE_API_KEY!, proxies: false, pointer: false }),
-  library: openToolLibrary({ file: join(dataDir, 'watch', 'library.jsonl') }),
+  library: openRecipeLibrary({ file: join(dataDir, 'watch', 'recipes.jsonl') }),
   telemetry: monitor.telemetry,
   ...(env.BROWSY_TOOL_MODEL ? { model: env.BROWSY_TOOL_MODEL } : {}),
   log: console.log,
 });
 await monitor.stop();
-console.log(JSON.stringify({ job: job.id, status: result.status, reason: result.reason, version: result.version?.id, runs: result.runs?.map((r) => `${r.n}: ${r.detail}`), usage: result.usage }, null, 2));
+console.log(JSON.stringify({ job: job.id, status: result.status, reason: result.reason, recipe: result.recipe?.id, runs: result.runs?.map((r) => `${r.n}: ${r.detail}`), usage: result.usage }, null, 2));
 if (result.summary) console.log(`\nClaude Code's summary:\n${result.summary}`);
 console.log(`\nTrace: job-${job.id} (node web/scripts/panel.ts ${dataDir}, or the service's /monitor)`);

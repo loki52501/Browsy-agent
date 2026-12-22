@@ -14,28 +14,27 @@ import { SmolError, type Credential, type ExecResult, type Machine, type Machine
 import { runToolJob } from '../src/jobs/toolJob.ts';
 import { createMonitor } from '../src/monitor/index.ts';
 import { createMemoryTelemetry } from '../src/monitor/store/memory.ts';
-import { openToolLibrary } from '../src/watch/library.ts';
+import { openRecipeLibrary } from '../src/recipes/library.ts';
 import { startSite } from './site.ts';
 
 const skip = findChrome() ? false : 'Chrome not found: install Google Chrome or set BROWSY_CHROME';
 
-/** A tool for the local test site, as Claude Code would write it. */
-const TOOL = (site: string): string => `const act = async (b, a) => { const r = await b.act(a); if (!r.ok) throw new Error(r.message); };
-export default {
-  check: (args) => (typeof args.search === 'string' ? { ok: true } : { ok: false, message: 'search is needed.' }),
-  async run(args, ctx) {
-    const b = ctx.browser;
-    await act(b, { tool: 'navigate', url: '${site}/' });
-    const box = (await b.observe()).elements.find((e) => e.role === 'textbox' && e.name === 'Search');
-    await act(b, { tool: 'type', ref: box.ref, text: args.search, submit: true });
-    const page = await b.observe();
-    return { kind: 'ok', output: page.title + '\\n' + page.text };
-  },
-};
-`;
-const SPEC = (site: string) => ({ name: 'shop_search', description: 'Searches the test shop.', inputs: { type: 'object', properties: { search: { type: 'string' } }, required: ['search'] }, test: { startUrl: `${site}/`, inputs: { search: 'red shoes' }, success: 'You searched for: red shoes' } });
+/** A recipe for the local test site, as Claude Code would write it: data, with its own say on scope that the job overrides. */
+const RECIPE = (site: string) => ({
+  name: 'whatever_claude_called_it',
+  scope: { kind: 'everywhere' },
+  problem: 'Agents typed into Search without submitting.',
+  description: 'Searches the test shop.',
+  inputs: [{ name: 'search', description: 'What to search for', required: true }],
+  steps: [
+    { kind: 'go_to', url: { text: `${site}/` } },
+    { kind: 'type', target: { role: 'textbox', name: { text: 'Search' } }, value: { input: 'search' }, submit: true },
+    { kind: 'wait_for', text: { text: 'You searched for' } },
+  ],
+  test: { startUrl: `${site}/`, inputs: { search: 'red shoes' }, success: 'You searched for: red shoes' },
+});
 
-type Writes = 'tool' | 'nothing' | 'error';
+type Writes = 'recipe' | 'nothing' | 'error';
 
 /** smol in memory: machines, their files, and a `claude` run that writes what `writes` says. */
 function fakeSmol(site: string, opts: { writes?: Writes; credential?: Credential; running?: Machine[]; vanish?: boolean } = {}) {
@@ -57,9 +56,8 @@ function fakeSmol(site: string, opts: { writes?: Writes; credential?: Credential
       if (command.includes('claude -p')) {
         const result = { type: 'result', subtype: 'success', is_error: opts.writes === 'error', result: opts.writes === 'error' ? 'Invalid API key' : 'done', num_turns: 7, total_cost_usd: 0.12, duration_ms: 40_000 };
         out('stream.jsonl', `${JSON.stringify({ type: 'system', subtype: 'init' })}\n${JSON.stringify(result)}\n`);
-        if (opts.writes === undefined || opts.writes === 'tool') {
-          out('tool.mjs', TOOL(site));
-          out('tool.json', JSON.stringify(SPEC(site)));
+        if (opts.writes === undefined || opts.writes === 'recipe') {
+          out('recipe.json', JSON.stringify(RECIPE(site)));
           out('summary.md', 'Types into Search and submits. The harness passed.');
         }
         out('exit', '0\n');
@@ -91,10 +89,10 @@ async function setup(t: import('node:test').TestContext) {
   const site = await startSite();
   const store = createMemoryTelemetry();
   const monitor = await createMonitor({ env: { MONITOR: 'on' }, dataDir: mkdtempSync(join(tmpdir(), 'browsy-job-')), store });
-  const library = openToolLibrary();
+  const library = openRecipeLibrary();
   const stopped: string[] = [];
   t.after(() => site.close());
-  const job: ToolJobSpec = { id: 'j1', site: '127.0.0.1', toolName: 'shop_search', goal: 'Search the shop.', startUrl: `${site.url}/` };
+  const job: ToolJobSpec = { id: 'j1', site: '127.0.0.1', name: 'shop_search', goal: 'Search the shop.', startUrl: `${site.url}/` };
   const deps = (smol: Smol) => ({
     smol,
     image: 'registry.smolmachines.com/tenants/t/browsy-claude:latest',
@@ -110,15 +108,15 @@ async function setup(t: import('node:test').TestContext) {
   return { site, store, monitor, library, stopped, job, deps };
 }
 
-test('a job runs Claude Code in a fresh machine bound to the model address, and the tool it writes is published after Browsy tests it', { skip, timeout: 120_000 }, async (t) => {
+test('a job runs Claude Code in a fresh machine bound to the model address, and the recipe it writes is published after Browsy tests it', { skip, timeout: 120_000 }, async (t) => {
   const { site, store, monitor, library, stopped, job, deps } = await setup(t);
   const fake = fakeSmol(site.url);
   const result = await runToolJob(job, deps(fake.smol));
 
   assert.equal(result.status, 'published', result.reason);
   assert.deepEqual(result.runs?.map((r) => r.passed), [true, true, true]);
-  assert.deepEqual([result.version?.id, result.version?.status, result.version?.on], ['shop_search@1', 'trial', true]);
-  assert.equal((await library.forSite('127.0.0.1')).tools[0]?.from.trace, 'job-j1');
+  assert.deepEqual([result.recipe?.id, result.recipe?.status, result.recipe?.on, result.recipe?.scope], ['shop_search@1', 'trial', true, { kind: 'site', host: '127.0.0.1' }]);
+  assert.equal(library.recipesFor('127.0.0.1')[0]?.from.trace, 'job-j1');
   assert.deepEqual([result.usage.turns, result.usage.claudeCostUsd, result.usage.peakMemoryMb, result.usage.machineCostMicros], [7, 0.12, 612, 3000]);
 
   // The machine: the image, the credential by name, and only the model's and the test browser's hosts.
@@ -131,14 +129,14 @@ test('a job runs Claude Code in a fresh machine bound to the model address, and 
   const claude = fake.execs.find((e) => String(e.command).includes('claude -p'));
   assert.deepEqual([claude?.user, claude?.cwd, claude?.background, claude?.env?.TEST_CDP_URL], ['agent', '/workspace/job', true, 'wss://connect.notte.test/cdp/s-1']);
   assert.ok(claude && !('CLAUDE_CODE_OAUTH_TOKEN' in (claude.env ?? {})));
-  assert.ok(['BRIEF.md', 'harness/test.ts', 'harness/browser/session.ts', 'examples/search_shop.mjs'].every((p) => fake.files.has(`/workspace/job/${p}`)));
+  assert.ok(['BRIEF.md', 'harness/test.ts', 'harness/src/browser/session.ts', 'harness/src/recipes/replay.ts', 'examples/search_shop.json'].every((p) => fake.files.has(`/workspace/job/${p}`)));
   assert.deepEqual([fake.removed, stopped], [['mach-1'], ['test browser']]);
 
   // Each step is a span of the job's trace.
   await monitor.flush();
   // The fake answers at once, so start times tie: compared as a set.
   const names = (await store.listSpans('job-j1')).filter((s) => s.kind === 'tool').map((s) => s.name).sort();
-  assert.deepEqual(names, ['bundle upload', 'claude code', 'machine create', 'machine delete', 'test browser', 'tool_test']);
+  assert.deepEqual(names, ['bundle upload', 'claude code', 'machine create', 'machine delete', 'recipe_test', 'test browser']);
 });
 
 test('a job is refused before any machine when the credential reaches more than the model address', { skip }, async (t) => {
@@ -150,9 +148,9 @@ test('a job is refused before any machine when the credential reaches more than 
   assert.equal(fake.made.length, 0);
 });
 
-test('the machine is deleted and nothing is published when Claude Code fails or writes no tool', { skip }, async (t) => {
+test('the machine is deleted and nothing is published when Claude Code fails or writes no recipe', { skip }, async (t) => {
   const { site, library, job, deps } = await setup(t);
-  for (const [writes, reason] of [['error', /Invalid API key/], ['nothing', /did not write out\/tool\.mjs/]] as const) {
+  for (const [writes, reason] of [['error', /Invalid API key/], ['nothing', /did not write out\/recipe\.json/]] as const) {
     const fake = fakeSmol(site.url, { writes });
     const result = await runToolJob(job, deps(fake.smol));
     assert.equal(result.status, 'rejected');
@@ -162,7 +160,7 @@ test('the machine is deleted and nothing is published when Claude Code fails or 
   assert.equal(library.versions().length, 0);
 });
 
-test("the bundle's harness runs a tool against a real browser with nothing but the bundle", { skip, timeout: 60_000 }, async (t) => {
+test("the bundle's harness replays a recipe against a real browser with nothing but the bundle", { skip, timeout: 60_000 }, async (t) => {
   const site = await startSite();
   const chrome = await launchChrome({ headless: true });
   const dir = mkdtempSync(join(tmpdir(), 'browsy-bundle-'));
@@ -171,9 +169,8 @@ test("the bundle's harness runs a tool against a real browser with nothing but t
     await site.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  const files = buildBundle({ id: 'j1', site: '127.0.0.1', toolName: 'shop_search', goal: 'Search the shop.', startUrl: `${site.url}/` });
-  files.set('out/tool.mjs', TOOL(site.url));
-  files.set('out/tool.json', JSON.stringify(SPEC(site.url)));
+  const files = buildBundle({ id: 'j1', site: '127.0.0.1', name: 'shop_search', goal: 'Search the shop.', startUrl: `${site.url}/` });
+  files.set('out/recipe.json', JSON.stringify({ ...RECIPE(site.url), scope: { kind: 'site', host: '127.0.0.1' } }));
   for (const [path, text] of files) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);

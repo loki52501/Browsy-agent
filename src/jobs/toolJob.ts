@@ -2,15 +2,16 @@
 // open a fresh test browser; create a machine from the Claude Code image with the sign-in token
 // bound as a credential (the guest holds a placeholder) and the network limited to the model's
 // address and the test browser's; send the bundle; run Claude Code headless; watch it; read back
-// only the tool, its test and the summary; delete the machine; run Browsy's own tool test outside
-// the machine; publish on trial or reject. Each step is a span of the job's trace.
+// only the recipe and the summary; delete the machine; run Browsy's own recipe test outside the
+// machine; publish on trial or reject. The recipe comes back as data and is parsed, never run as code. Each step is a span of the job's trace.
 //
 // No turn, time or spend limit, by the owner's rule. A job that writes nothing new for `stuckMs` is
 // stopped as stuck.
-import type { BrowserProvider, ToolTestRun, ToolVersion } from '../contracts.ts';
+import type { BrowserProvider, Recipe, RecipeTestRun } from '../contracts.ts';
 import type { Telemetry } from '../monitor/Telemetry.ts';
-import type { ToolLibrary } from '../contracts.ts';
-import { admit } from '../watch/toolSmith.ts';
+import type { FileRecipeLibrary } from '../recipes/library.ts';
+import { parseRecipeDraft } from '../recipes/parse.ts';
+import { admit } from '../recipes/test.ts';
 import { buildBundle, type ToolJobSpec } from './bundle.ts';
 import { SmolError, type Smol } from './smol.ts';
 
@@ -29,7 +30,7 @@ export type ToolJobDeps = {
   testBrowser: () => Promise<{ cdpUrl: string; stop(): Promise<void> }>;
   /** Where Browsy's own test runs, outside the machine: a fresh browser per run. */
   browser: BrowserProvider;
-  library: ToolLibrary;
+  library: FileRecipeLibrary;
   telemetry: Telemetry;
   model?: string;
   stuckMs?: number;
@@ -40,8 +41,8 @@ export type ToolJobDeps = {
 export type ToolJobResult = {
   status: 'published' | 'rejected' | 'unknown';
   reason: string;
-  version?: ToolVersion;
-  runs?: ToolTestRun[];
+  recipe?: Recipe;
+  runs?: RecipeTestRun[];
   summary?: string;
   /** What the run took: wall time, Claude Code's own report, and the machine's peak memory and cost. */
   usage: { ms: number; claudeMs?: number; turns?: number; claudeCostUsd?: number; peakMemoryMb?: number; memoryLimitMb?: number; machineCostMicros?: number; uptimeSeconds?: number };
@@ -67,14 +68,14 @@ function resultOf(stream: string): { is_error?: boolean; result?: string; total_
   return undefined;
 }
 
-type Out = { tool: string | null; spec: string | null; summary: string | null; claude?: ReturnType<typeof resultOf>; stuck: boolean; lost?: boolean };
+type Out = { recipe: string | null; summary: string | null; claude?: ReturnType<typeof resultOf>; stuck: boolean; lost?: boolean };
 
 /** A machine deleted under the job (smol answers 404) ends it as lost, not as a crash. */
 async function watched(fn: () => Promise<Out>): Promise<Out> {
   try {
     return await fn();
   } catch (err) {
-    if (err instanceof SmolError && err.status === 404) return { tool: null, spec: null, summary: null, stuck: false, lost: true };
+    if (err instanceof SmolError && err.status === 404) return { recipe: null, summary: null, stuck: false, lost: true };
     throw err;
   }
 }
@@ -88,7 +89,7 @@ export async function runToolJob(job: ToolJobSpec, deps: ToolJobDeps): Promise<T
   const usage: ToolJobResult['usage'] = { ms: 0 };
   const step = <T>(name: string, attrs: Record<string, unknown>, fn: () => Promise<T>): Promise<T> => telemetry.span({ kind: 'tool', name, site: job.site, attrs }, () => fn());
 
-  return telemetry.trace({ traceId: `job-${job.id}`, name: `Tool job: ${job.toolName} on ${job.site}`, agent: 'tool job', attrs: { job: job.id } }, async () => {
+  return telemetry.trace({ traceId: `job-${job.id}`, name: `Recipe job: ${job.name} on ${job.site}`, agent: 'tool job', attrs: { job: job.id } }, async () => {
     // The token must reach the model's address and nothing else; a credential bound wider is refused.
     const stored = (await smol.credentials()).find((c) => c.name === deps.credential);
     if (!stored) return { status: 'rejected', reason: `No credential "${deps.credential}" in smol's secret store.`, usage };
@@ -102,7 +103,7 @@ export async function runToolJob(job: ToolJobSpec, deps: ToolJobDeps): Promise<T
     const files = buildBundle(job);
     const test = await step('test browser', {}, () => deps.testBrowser());
     let machineId: string | undefined;
-    let out: { tool: string | null; spec: string | null; summary: string | null; claude?: ReturnType<typeof resultOf>; stuck: boolean; lost?: boolean } = { tool: null, spec: null, summary: null, stuck: false };
+    let out: Out = { recipe: null, summary: null, stuck: false };
     try {
       const network = { mode: 'allowCidrs' as const, hosts: [...deps.modelHosts, hostOf(test.cdpUrl)] };
       const machine = await step('machine create', { image: deps.image, network: network.hosts, memoryMb: deps.resources.memoryMb }, () =>
@@ -150,8 +151,8 @@ export async function runToolJob(job: ToolJobSpec, deps: ToolJobDeps): Promise<T
         }
         usage.claudeMs = Date.now() - t0;
         const stream = (await smol.getFile(id, `${JOB_DIR}/out/stream.jsonl`)) ?? '';
-        const [tool, spec, summary] = await Promise.all(['tool.mjs', 'tool.json', 'summary.md'].map((name) => smol.getFile(id, `${JOB_DIR}/out/${name}`)));
-        return { tool: tool ?? null, spec: spec ?? null, summary: summary ?? null, claude: resultOf(stream), stuck };
+        const [recipe, summary] = await Promise.all(['recipe.json', 'summary.md'].map((name) => smol.getFile(id, `${JOB_DIR}/out/${name}`)));
+        return { recipe: recipe ?? null, summary: summary ?? null, claude: resultOf(stream), stuck };
       }));
     } finally {
       if (machineId) {
@@ -170,31 +171,20 @@ export async function runToolJob(job: ToolJobSpec, deps: ToolJobDeps): Promise<T
     if (out.stuck) return done('unknown', `Claude Code wrote nothing for ${Math.round(stuckMs / 1000)} s and was stopped.`);
     if (!out.claude) return done('unknown', 'Claude Code ended without a result line.');
     if (out.claude.is_error) return done('rejected', `Claude Code ended in an error: ${String(out.claude.result ?? out.claude.subtype).slice(0, 300)}`);
-    if (!out.tool || !out.spec) return done('rejected', 'Claude Code did not write out/tool.mjs and out/tool.json.');
+    if (!out.recipe) return done('rejected', 'Claude Code did not write out/recipe.json.');
 
-    let spec: { name?: unknown; description?: unknown; inputs?: unknown; test?: { startUrl?: unknown; inputs?: unknown; success?: unknown } };
+    let json: unknown;
     try {
-      spec = JSON.parse(out.spec);
+      json = JSON.parse(out.recipe);
     } catch {
-      return done('rejected', 'out/tool.json is not JSON.');
+      return done('rejected', 'out/recipe.json is not JSON.');
     }
-    const t = spec.test;
-    if (typeof spec.description !== 'string' || typeof t?.startUrl !== 'string' || typeof t.success !== 'string' || typeof t.inputs !== 'object' || t.inputs === null) {
-      return done('rejected', 'out/tool.json lacks a description or a test with startUrl, inputs and success.');
-    }
-    const draft = {
-      name: job.toolName,
-      scope: { kind: 'site' as const, host: job.site },
-      description: spec.description,
-      inputs: typeof spec.inputs === 'object' && spec.inputs !== null ? (spec.inputs as Record<string, unknown>) : { type: 'object', properties: {} },
-      code: out.tool,
-      test: { startUrl: t.startUrl, inputs: t.inputs as Record<string, unknown>, success: t.success },
-      status: 'draft' as const,
-      on: false,
-      from: { trace: `job-${job.id}` },
-    };
-    const admission = await step('tool_test', { tool: job.toolName }, () => admit(draft, { library: deps.library, browser: deps.browser }));
-    if (admission.verdict === 'fail') return done('rejected', `Browsy's test failed: ${admission.runs.map((run) => `${run.n}: ${run.detail}`).join('; ')}`, { version: admission.version, runs: admission.runs });
-    return done('published', `${admission.version.id} passed 3 of 3 and is on trial.`, { version: admission.version, runs: admission.runs });
+    const parsed = parseRecipeDraft(json, { trace: `job-${job.id}` });
+    if (!parsed.ok) return done('rejected', `out/recipe.json is not a recipe: ${parsed.message}`);
+    // The job names the recipe and its site; what Claude Code wrote there does not widen either.
+    const draft = { ...parsed.value, name: job.name, scope: { kind: 'site' as const, host: job.site } };
+    const admission = await step('recipe_test', { recipe: job.name }, () => admit(draft, { library: deps.library, browser: deps.browser }));
+    if (admission.verdict === 'fail') return done('rejected', `Browsy's test failed: ${admission.runs.map((run) => `${run.n}: ${run.detail}`).join('; ')}`, { recipe: admission.recipe, runs: admission.runs });
+    return done('published', `${admission.recipe.id} passed 3 of 3 and is on trial.`, { recipe: admission.recipe, runs: admission.runs });
   });
 }
