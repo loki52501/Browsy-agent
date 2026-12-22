@@ -3,6 +3,7 @@
 // waits leaves a marker file; background work does not take the lock while one is there, and a
 // background holder sees it (liveWaiting) and gives way. A lock left by a process that has died is taken over.
 import { mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeSync, closeSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { LeaseBusy, type MachineLease, type Priority } from './lease.ts';
 
@@ -92,3 +93,7 @@ export function createFileLease(dir: string): MachineLease {
     },
   };
 }
+
+/** The machine's one shared lease folder: BROWSY_LEASE_DIR, or ~/.browsy/lease. The live service, tool jobs and every test run take it. */
+export const leaseDir = (env: Record<string, string | undefined> = process.env): string => env.BROWSY_LEASE_DIR || join(homedir(), '.browsy', 'lease');
+export const sharedLease = (env: Record<string, string | undefined> = process.env): MachineLease => createFileLease(leaseDir(env));

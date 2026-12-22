@@ -3,11 +3,11 @@
 // resumed the next time with its files, and a hung script is stopped. The machine is deleted after.
 process.loadEnvFile('.env');
 import { createComputers, type Owner } from '../../src/computer/computers.ts';
-import { createLease } from '../../src/computer/lease.ts';
+import { sharedLease } from '../../src/computer/fileLease.ts';
 import { smolClient } from '../../src/jobs/smol.ts';
 
 const smol = smolClient({ apiKey: process.env.SMOLMACHINES_API_KEY ?? '' });
-const computers = createComputers({ smol, lease: createLease(), image: { type: 'smolmachine', reference: process.env.BROWSY_COMPUTER_IMAGE ?? '' } });
+const computers = createComputers({ smol, lease: sharedLease(), image: { type: 'smolmachine', reference: process.env.BROWSY_COMPUTER_IMAGE ?? '' } });
 const owner: Owner = { kind: 'user', user: `probe-${Date.now()}` };
 let id = '';
 const t = () => `${((Date.now() - t0) / 1000).toFixed(1)}s`;

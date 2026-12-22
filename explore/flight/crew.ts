@@ -7,10 +7,13 @@
 //   BROWSY_COMPUTER=on node explore/flight/crew.ts ...   workers also get a computer (save_page, run_script) on smol;
 //                                                        the machine, a job's, is deleted after the run
 import { createComputers, ownerKey, type Owner } from '../../src/computer/computers.ts';
-import { createLease } from '../../src/computer/lease.ts';
+import { sharedLease } from '../../src/computer/fileLease.ts';
 import { smolClient } from '../../src/jobs/smol.ts';
 import { openRecipeLibrary } from '../../src/recipes/library.ts';
 import { RULES, runCrew, runId } from '../imax/lib.ts';
+import { waitForLiveIdle } from '../../src/live.ts';
+// Exploration runs keep off Notte while the live service has a request in flight.
+await waitForLiveIdle();
 
 const REQUEST = [
   'Find flights from Bengaluru (BLR) to Delhi (DEL) on Thursday 14 January 2027, one way, one adult, economy, leaving between 6 am and 12 noon. Use https://www.cleartrip.com .',
@@ -26,7 +29,7 @@ if (recipes) console.log(`recipes offered: ${recipes.versions().filter((r) => r.
 const smol = smolClient({ apiKey: process.env.SMOLMACHINES_API_KEY ?? '' });
 // A job's machine is deleted when the run ends (a user's is paused, which leaves a checkpoint behind).
 const owner: Owner = { kind: 'job', job: `explore-flight-${Date.now()}` };
-const computer = process.env.BROWSY_COMPUTER === 'on' ? { computers: createComputers({ smol, lease: createLease(), image: { type: 'smolmachine', reference: process.env.BROWSY_COMPUTER_IMAGE ?? '' } }), owner } : undefined;
+const computer = process.env.BROWSY_COMPUTER === 'on' ? { computers: createComputers({ smol, lease: sharedLease(), image: { type: 'smolmachine', reference: process.env.BROWSY_COMPUTER_IMAGE ?? '' } }), owner } : undefined;
 let run;
 try {
   run = await runCrew('Flight BLR to DEL', REQUEST, { notes: RULES, checked: true, ...(recipes ? { recipes } : {}), ...(computer ? { computer } : {}) });

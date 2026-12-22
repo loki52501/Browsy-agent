@@ -6,6 +6,9 @@ import type { BrowserSession, SessionId, ToolContext } from '../../src/contracts
 import { openRecipeLibrary } from '../../src/recipes/library.ts';
 import { describeStep } from '../../src/recipes/parse.ts';
 import { createReplayer } from '../../src/recipes/replay.ts';
+import { waitForLiveIdle } from '../../src/live.ts';
+// Exploration runs keep off Notte while the live service has a request in flight.
+await waitForLiveIdle();
 
 const [recipe] = openRecipeLibrary({ file: 'explore/flight/out/recipes.jsonl' }).recipesFor('www.cleartrip.com');
 if (!recipe) throw new Error('No Cleartrip recipe: run explore/flight/recipe.ts admit first.');

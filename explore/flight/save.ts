@@ -4,10 +4,13 @@ process.loadEnvFile('.env');
 import { writeFileSync } from 'node:fs';
 import { notteBrowser } from '../../src/browser/notte.ts';
 import { createComputers, type Owner } from '../../src/computer/computers.ts';
-import { createLease } from '../../src/computer/lease.ts';
+import { sharedLease } from '../../src/computer/fileLease.ts';
 import type { SessionId, ToolContext } from '../../src/contracts.ts';
 import { smolClient } from '../../src/jobs/smol.ts';
 import { computerTools } from '../../src/tools/computer.ts';
+import { waitForLiveIdle } from '../../src/live.ts';
+// Exploration runs keep off Notte while the live service has a request in flight.
+await waitForLiveIdle();
 
 const URL_ = 'https://www.cleartrip.com/flights/results?adults=1&childs=0&infants=0&class=Economy&depart_date=14/01/2027&from=BLR&to=DEL&intl=n&origin=BLR%20-%20Bengaluru,%20IN&destination=DEL%20-%20New%20Delhi,%20IN&rnd_one=O&isCfw=false';
 export const SCRIPT = String.raw`import json, re
@@ -35,7 +38,7 @@ print(json.dumps({"said": said.group(0) if said else None, "cards": len(rows), "
 
 const owner: Owner = { kind: 'user', user: 'probe-cleartrip' };
 const smol = smolClient({ apiKey: process.env.SMOLMACHINES_API_KEY ?? '' });
-const computers = createComputers({ smol, lease: createLease(), image: { type: 'smolmachine', reference: process.env.BROWSY_COMPUTER_IMAGE ?? '' } });
+const computers = createComputers({ smol, lease: sharedLease(), image: { type: 'smolmachine', reference: process.env.BROWSY_COMPUTER_IMAGE ?? '' } });
 const request = computers.forRequest(owner);
 const browser = await notteBrowser({ apiKey: process.env.NOTTE_API_KEY ?? '', proxies: false }).open();
 let machineId = '';

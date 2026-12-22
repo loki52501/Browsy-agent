@@ -23,8 +23,10 @@ import { coreTools } from './tools/index.ts';
 import { openBaselines } from './watch/baseline.ts';
 import { createFixer, FIXER_INSTRUCTIONS, FIXER_OUTPUT } from './watch/fixer.ts';
 import { siteKey } from './recipes/check.ts';
+import { createRedactor } from './redact.ts';
 import { createComputers } from './computer/computers.ts';
-import { createFileLease } from './computer/fileLease.ts';
+import { sharedLease } from './computer/fileLease.ts';
+import { markInFlight } from './live.ts';
 import { smolClient } from './jobs/smol.ts';
 import { openRecipeLibrary } from './recipes/library.ts';
 import { useRecipeTool } from './recipes/tool.ts';
@@ -93,7 +95,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   const library = openRecipeLibrary({ file: join(config.dataDir, 'watch', 'recipes.jsonl'), onBadLine: (line) => log(`Recipe not loaded: ${line}`) });
   // The agents' computers: a smol machine per person, paused between requests. Without smol, workers have none.
   const computers = config.computer
-    ? createComputers({ smol: smolClient({ apiKey: config.computer.smolApiKey, ...(config.computer.smolBaseUrl ? { baseUrl: config.computer.smolBaseUrl } : {}) }), lease: createFileLease(join(config.dataDir, 'lease')), image: { type: 'smolmachine', reference: config.computer.image }, telemetry: monitor.telemetry })
+    ? createComputers({ smol: smolClient({ apiKey: config.computer.smolApiKey, ...(config.computer.smolBaseUrl ? { baseUrl: config.computer.smolBaseUrl } : {}) }), lease: sharedLease(env), image: { type: 'smolmachine', reference: config.computer.image }, telemetry: monitor.telemetry })
     : undefined;
   await computers?.tidy().catch((error: unknown) => log(`Could not tidy the agents' computers: ${error instanceof Error ? error.message : String(error)}`));
   const tools = createRegistry(coreTools({ filesDir, computer: computers !== undefined, telemetry: monitor.telemetry }), {
@@ -117,9 +119,8 @@ export async function startService(env: Record<string, string | undefined>, log:
     // What was said and done goes into the person's history, which searchHistory reads.
     onItem: (task, session, item) => void userOf(task.channel.chatId).remember(session, item).catch((err: unknown) => console.error(`Could not remember an item of task ${task.id}:`, err)),
   });
-  runner.recover();
 
-  const channel = monitor.channel(
+  const telegram = monitor.channel(
     createTelegramChannel({
       token: config.telegramToken,
       baseUrl: config.telegramBaseUrl,
@@ -127,8 +128,19 @@ export async function startService(env: Record<string, string | undefined>, log:
       filesDir,
     }),
   );
+  // What goes to the person is scrubbed as the log is: an error that echoes a key or a Notte link does not reach the chat.
+  const scrub = createRedactor(env);
+  const channel: typeof telegram = { ...telegram, run: (on, signal) => telegram.run(on, signal), openThread: (chat, title) => telegram.openThread(chat, title), send: (to, text, opts) => telegram.send(to, scrub(text), opts) };
   const judge = modelJudge((req) => router.complete(store.state().models.judge, req));
   const gateway = createGateway({ store, channel, control: runner, judge, router });
+  // After the gateway listens, so the person hears about each task the restart stopped.
+  runner.recover();
+  // BROWSY_LIVE=1 (the live service only): a marker while any request is in flight, so tool jobs,
+  // recipe tests and exploration runs on this machine keep off Notte and smol until it is idle.
+  const live = env.BROWSY_LIVE === '1';
+  const inFlight = (): number => [...store.state().tasks.values()].filter((task) => !TERMINAL.includes(task.status)).length;
+  const unmark = live ? store.subscribe(() => markInFlight(inFlight(), env)) : () => undefined;
+  if (live) markInFlight(inFlight(), env);
   const panel = await startPanel({ store, control: runner, router, port: config.panelPort, trustedHosts: config.panelHosts, monitor: monitor.api });
 
   // BROWSY_WATCH=on: the watch monitor reads each span as it lands and judges a task once its answer
@@ -211,6 +223,8 @@ export async function startService(env: Record<string, string | undefined>, log:
       for (const stop of stopWatching) stop();
       await panel.close();
       await monitor.stop();
+      unmark();
+      if (live) markInFlight(0, env);
     },
   };
 }

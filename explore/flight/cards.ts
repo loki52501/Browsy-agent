@@ -4,6 +4,9 @@
 process.loadEnvFile('.env');
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { cdpSession } from '../../src/browser/session.ts';
+import { waitForLiveIdle } from '../../src/live.ts';
+// Exploration runs keep off Notte while the live service has a request in flight.
+await waitForLiveIdle();
 const auth = { authorization: `Bearer ${process.env.NOTTE_API_KEY}`, 'content-type': 'application/json' };
 const start = (await (await fetch('https://api.notte.cc/sessions/start', { method: 'POST', headers: auth, body: JSON.stringify({ idle_timeout_minutes: 5, max_duration_minutes: 10, proxies: false }) })).json()) as any;
 const URL_ = 'https://www.cleartrip.com/flights/results?adults=1&childs=0&infants=0&class=Economy&depart_date=14/01/2027&from=BLR&to=DEL&intl=n&origin=BLR%20-%20Bengaluru,%20IN&destination=DEL%20-%20New%20Delhi,%20IN&rnd_one=O&isCfw=false';

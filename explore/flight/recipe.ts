@@ -13,6 +13,9 @@ import { openRecipeLibrary } from '../../src/recipes/library.ts';
 import { parseRecipeDraft } from '../../src/recipes/parse.ts';
 import { createReplayer } from '../../src/recipes/replay.ts';
 import { admit } from '../../src/recipes/test.ts';
+import { waitForLiveIdle } from '../../src/live.ts';
+// Exploration runs keep off Notte while the live service has a request in flight.
+await waitForLiveIdle();
 
 process.loadEnvFile('.env');
 const OUT = 'explore/flight/out';

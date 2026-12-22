@@ -1,7 +1,14 @@
 import { existsSync } from 'node:fs';
+import { redactConsole } from './redact.ts';
 import { startService } from './service.ts';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
+// Everything the service prints goes to the journal: no key, token or Notte link may reach it.
+redactConsole(process.env);
+process.on('uncaughtException', (error) => {
+  console.error('Uncaught:', error);
+  process.exit(1);
+});
 
 try {
   const service = await startService(process.env);
