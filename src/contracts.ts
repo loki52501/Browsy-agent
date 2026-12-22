@@ -85,6 +85,29 @@ export type ActResult =
   | { ok: true; output?: string }
   | { ok: false; errorClass: string; message: string };
 
+/** A payment as the provider reports it. The card itself never appears here. */
+export type PaymentState = {
+  id: string;
+  status: string;
+  /** Links for the person only: never recorded, logged or shown. */
+  approvalUrl: string | null;
+  connectionUrl: string | null;
+  errorCode: string | null;
+};
+export type PaymentRequest = { amount: string; currency: string; merchantName: string; merchantUrl: string; description: string; idempotencyKey: string };
+
+/** Paying with a temporary card from the person's wallet (Notte with Stripe Link), each spend approved by them. */
+export interface Payments {
+  readonly mode: 'test' | 'live';
+  /** The wallet connection: 'connected', or a link for the person to connect it. */
+  connection(): Promise<{ status: string; connectionUrl: string | null; phrase: string | null }>;
+  connect(): Promise<{ status: string; connectionUrl: string | null; phrase: string | null }>;
+  request(payment: PaymentRequest): Promise<PaymentState>;
+  get(id: string): Promise<PaymentState>;
+  /** Fills one card field from the session's vault (number, holder, expiry, CVV): the agent never sees the card. */
+  fillCard(field: 'number' | 'holder' | 'expiry' | 'cvv'): Promise<{ ok: boolean; message: string }>;
+}
+
 /** One picture of a live browser's page: a JPEG, base64. Never recorded. */
 export type ScreenFrame = { jpeg: string; width: number | null; height: number | null; at: number };
 
@@ -104,6 +127,8 @@ export interface BrowserSession {
    * about 15 minutes). Only ever sent to the person's own chat, never recorded, logged or shown.
    */
   liveLink?(): Promise<string | null>;
+  /** The provider's way to pay with a temporary card the person approves (Notte with Stripe Link). */
+  readonly payments?: Payments;
   observe(): Promise<Observation>;
   act(action: Action): Promise<ActResult>;
   close(): Promise<void>;
@@ -336,6 +361,11 @@ export type ToolContext = {
   approved?: string;
   /** The request owner's computer; absent when the service has none. */
   computer?: AgentComputer;
+  /**
+   * Tells the person something privately in their own chat: a link that must not be recorded (a live
+   * browser link, a payment approval). Never written to the event log, spans or the service's output.
+   */
+  tellPerson?: (text: string) => Promise<void>;
 };
 
 export interface Tool<A extends Record<string, unknown> = Record<string, unknown>> {
@@ -486,7 +516,7 @@ export interface Session {
   look?(): Promise<{ page: string; image?: unknown; html?: string }>;
 }
 
-export type StartOptions = { parent?: Session; slug?: string; signal?: AbortSignal; browser?: BrowserProvider; computer?: AgentComputer };
+export type StartOptions = { parent?: Session; slug?: string; signal?: AbortSignal; browser?: BrowserProvider; computer?: AgentComputer; tellPerson?: (text: string) => Promise<void> };
 
 export interface Agent {
   readonly spec: AgentSpec;

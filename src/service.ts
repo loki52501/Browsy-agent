@@ -70,7 +70,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   const router = monitor.router(models);
   const browser =
     config.browser.kind === 'notte'
-      ? monitor.browser(notteBrowser({ apiKey: config.browser.apiKey, proxies: false, onSession: (sessionId) => monitor.telemetry.annotate({ sessionId }), replayDir: replayDirOf(env, config.dataDir) }), { proxies: false })
+      ? monitor.browser(notteBrowser({ apiKey: config.browser.apiKey, proxies: false, onSession: (sessionId) => monitor.telemetry.annotate({ sessionId }), replayDir: replayDirOf(env, config.dataDir), paymentMode: env.BROWSY_PAYMENT_MODE === 'live' ? 'live' : 'test' }), { proxies: false })
       : monitor.browser(localChrome({ headless: config.browser.headless }), { headless: config.browser.headless });
   const unpriced = new Set<string>();
   const price = (model: string) => {
@@ -121,26 +121,22 @@ export async function startService(env: Record<string, string | undefined>, log:
       createCrew({ tools, siteNotes, model: modelFor(task.model), outcome: createOutcome({ rubric: DEFAULT_RUBRIC, model: modelFor(store.state().models.judge) }), telemetry: monitor.telemetry }),
     telemetry: monitor.telemetry,
     ...(computers ? { computer: (task: Task) => computers.forRequest({ kind: 'user', user: `tg-${task.channel.chatId}` }) } : {}),
-    // A hand-over (a CAPTCHA the solver could not do): the live link goes to the person's own chat only, past
-    // the scrubber that keeps such links out of every other message; its span is scrubbed as always.
-    handOver: async (task: Task, link: string) => {
-      await telegram.send(
-        task.channel,
-        `${task.title}\nHere is a live link to the browser, so you can do it yourself: ${link}\nIt gives full control of that browser and works for about 15 minutes. Do not share it. When you are done, reply to my question.`,
-      );
+    // Links only the person may have (a live browser link, a payment approval) go to their own chat on the
+    // untraced channel, past the scrubber: never into the event log, spans or the journal.
+    tellPrivately: async (task: Task, text: string) => {
+      await untracedTelegram.send(task.channel, text);
     },
     // What was said and done goes into the person's history, which searchHistory reads.
     onItem: (task, session, item) => void userOf(task.channel.chatId).remember(session, item).catch((err: unknown) => console.error(`Could not remember an item of task ${task.id}:`, err)),
   });
 
-  const telegram = monitor.channel(
-    createTelegramChannel({
-      token: config.telegramToken,
-      baseUrl: config.telegramBaseUrl,
-      allowedChatIds: config.allowedChatIds.length > 0 ? config.allowedChatIds : undefined,
-      filesDir,
-    }),
-  );
+  const untracedTelegram = createTelegramChannel({
+    token: config.telegramToken,
+    baseUrl: config.telegramBaseUrl,
+    allowedChatIds: config.allowedChatIds.length > 0 ? config.allowedChatIds : undefined,
+    filesDir,
+  });
+  const telegram = monitor.channel(untracedTelegram);
   // What goes to the person is scrubbed as the log is: an error that echoes a key or a Notte link does not reach the chat.
   const scrub = createRedactor(env);
   const channel: typeof telegram = { ...telegram, run: (on, signal) => telegram.run(on, signal), openThread: (chat, title) => telegram.openThread(chat, title), send: (to, text, opts) => telegram.send(to, scrub(text), opts) };

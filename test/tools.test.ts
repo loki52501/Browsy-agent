@@ -116,7 +116,7 @@ test('the registry gives each level its tools: a worker drives the browser, ever
   assert.deepEqual(names('subordinate'), everyone);
   assert.deepEqual(
     names('worker'),
-    [...everyone, 'actions', 'click', 'drag', 'find', 'form_input', 'hover', 'key', 'navigate', 'read_page', 'read_text', 'run_js', 'captcha', 'screenshot', 'scroll', 'tabs', 'type', 'upload', 'wait', 'zoom'].sort(),
+    [...everyone, 'actions', 'click', 'drag', 'find', 'form_input', 'hover', 'key', 'navigate', 'read_page', 'read_text', 'run_js', 'captcha', 'pay', 'screenshot', 'scroll', 'tabs', 'type', 'upload', 'wait', 'zoom'].sort(),
   );
   assert.equal(tool('upload').needsYes, true);
   assert.equal(tool('click').needsYes, false);

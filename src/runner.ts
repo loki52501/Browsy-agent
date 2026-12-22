@@ -43,6 +43,11 @@ function findSession(root: Session, id: SessionId): Session | undefined {
   return undefined;
 }
 
+/** The waiting tools that hand the page to the person, who then gets a live link to the browser. */
+const HANDS_OVER = new Set(['hand_over', 'captcha', 'pay']);
+const handOverText = (task: Task, link: string): string =>
+  `${task.title}\nHere is a live link to the browser, so you can do it yourself: ${link}\nIt gives full control of that browser and works for about 15 minutes. Do not share it. When you are done, reply to my question.`;
+
 export function createRunner(deps: {
   store: EventStore;
   browser: BrowserProvider;
@@ -53,10 +58,10 @@ export function createRunner(deps: {
   /** Told every item of every session of a task, as it happens. */
   onItem?: (task: Task, session: SessionId, item: Item) => void;
   /**
-   * A hand-over: the person gets a live link to the agent's browser in their own chat. The link gives
-   * control of the browser, so it is only sent there, never written to the event log.
+   * Sends the person a message in their own chat that is never recorded: a hand-over's live link to the
+   * agent's browser (it gives control of the browser), or a payment's approval link.
    */
-  handOver?: (task: Task, link: string) => Promise<void>;
+  tellPrivately?: (task: Task, text: string) => Promise<void>;
   /** The task's use of its owner's computer, closed when the task ends. */
   computer?: (task: Task) => { access: AgentComputer; close(): Promise<void> };
 }): Runner {
@@ -94,11 +99,11 @@ export function createRunner(deps: {
       if (event.type === 'child') paths.set(event.child, event.path);
       else if (event.type === 'waiting' || event.type === 'status' || event.type === 'ended') ask(task.id, running);
       // hand_over, or the captcha tool when the check could not be solved: the person gets a live link to the browser.
-      if (event.type === 'waiting' && (event.action.tool === 'hand_over' || event.action.tool === 'captcha') && deps.handOver) {
+      if (event.type === 'waiting' && HANDS_OVER.has(event.action.tool) && deps.tellPrivately) {
         const waiting = findSession(session, event.session) as BrowsySession | undefined;
         void waiting
           ?.liveLink()
-          .then((link) => (link ? deps.handOver!(task, link) : undefined))
+          .then((link) => (link ? deps.tellPrivately!(task, handOverText(task, link)) : undefined))
           .catch((error: unknown) => console.error(`Could not send the live link for task ${task.id}:`, error instanceof Error ? error.message : String(error)));
       }
       if (event.type !== 'item') return;
@@ -126,7 +131,8 @@ export function createRunner(deps: {
     if (!task) return { kind: 'failed', error: 'task vanished' };
     const computer = deps.computer?.(task);
     try {
-      const session = deps.agent(task).start(task.request, { browser: browserFor(taskId), signal: running.abort.signal, slug: task.title, ...(computer ? { computer: computer.access } : {}) });
+      const tellPerson = deps.tellPrivately ? (text: string) => deps.tellPrivately!(task, text) : undefined;
+      const session = deps.agent(task).start(task.request, { browser: browserFor(taskId), signal: running.abort.signal, slug: task.title, ...(computer ? { computer: computer.access } : {}), ...(tellPerson ? { tellPerson } : {}) });
       running.session = session;
       for (const text of mail.get(taskId) ?? []) session.send(text);
       mail.delete(taskId);

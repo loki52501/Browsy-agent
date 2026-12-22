@@ -1,4 +1,5 @@
 // Notte cloud browsers over the REST API at https://api.notte.cc (docs: Sessions API, CDP and Playwright).
+import type { PaymentState, Payments } from '../contracts.ts';
 import { saveReplay } from './replay.ts';
 import type { PageProvider } from './page.ts';
 import { cdpSession } from './session.ts';
@@ -51,6 +52,8 @@ export function notteBrowser(opts: {
   onSession?: (sessionId: string) => void;
   /** Where each session's replay video is saved once it has stopped (src/browser/replay.ts). Absent: none is kept. */
   replayDir?: string;
+  /** Stripe Link through Notte: test until the owner sets live (BROWSY_PAYMENT_MODE=live). */
+  paymentMode?: 'test' | 'live';
 }): PageProvider {
   return {
     name: 'notte',
@@ -71,13 +74,13 @@ export function notteBrowser(opts: {
         },
         ...(opts.pointer === false ? {} : { pointer: { label: session?.label ?? 'Browsy', color: POINTER_COLOR } }),
       });
-      return Object.assign(page, notteSessionApi({ apiKey: opts.apiKey, ...(opts.baseUrl ? { baseUrl: opts.baseUrl } : {}), sessionId: started.sessionId }));
+      return Object.assign(page, notteSessionApi({ apiKey: opts.apiKey, ...(opts.baseUrl ? { baseUrl: opts.baseUrl } : {}), sessionId: started.sessionId, ...(opts.paymentMode ? { paymentMode: opts.paymentMode } : {}) }));
     },
   };
 }
 
 /** The Notte session API calls a worker's browser needs beside CDP: asking for a CAPTCHA solve, and a fresh live link. */
-export function notteSessionApi(opts: { apiKey: string; baseUrl?: string; sessionId: string; waitMs?: number }) {
+export function notteSessionApi(opts: { apiKey: string; baseUrl?: string; sessionId: string; waitMs?: number; paymentMode?: 'test' | 'live' }) {
   const base = (opts.baseUrl ?? 'https://api.notte.cc').replace(/\/+$/, '');
   const headers = { authorization: `Bearer ${opts.apiKey}`, 'content-type': 'application/json' };
   const at = `${base}/sessions/${encodeURIComponent(opts.sessionId)}`;
@@ -99,6 +102,7 @@ export function notteSessionApi(opts: { apiKey: string; baseUrl?: string; sessio
             await new Promise((resolve) => setTimeout(resolve, Math.min(5000, Math.max(500, Number(body?.captcha?.retry_after_ms) || 1000))));
           }
         },
+        payments: nottePayments({ at, base, headers, mode: opts.paymentMode ?? 'test', apiKey: opts.apiKey }),
         async liveLink() {
           // A fresh viewer link each time: it lasts about 15 minutes, and is never kept.
           const res = await fetch(at, { headers }).catch(() => null);
@@ -106,4 +110,47 @@ export function notteSessionApi(opts: { apiKey: string; baseUrl?: string; sessio
           return typeof body?.viewer_url === 'string' ? body.viewer_url : null;
         },
       };
+}
+
+/** Notte's vault placeholders for a card (notte_core/credentials): a fill whose value is exactly one gets the stored card value in the browser. */
+const CARD_PLACEHOLDER = { number: '4242 4242 4242 4242', holder: 'John Doe', expiry: '[CardExpirationPlaceholder]', cvv: '[CardCVVPlaceholder]' } as const;
+const CARD_AUTOCOMPLETE = { number: 'cc-number', holder: 'cc-name', expiry: 'cc-exp', cvv: 'cc-csc' } as const;
+
+type PaymentBody = { id?: unknown; status?: unknown; approval_url?: unknown; connection_url?: unknown; connection_phrase?: unknown; error_code?: unknown };
+const text = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+const stateOf = (b: PaymentBody | null): PaymentState => ({ id: text(b?.id) ?? '', status: text(b?.status) ?? 'unknown', approvalUrl: text(b?.approval_url), connectionUrl: text(b?.connection_url), errorCode: text(b?.error_code) });
+
+/** Notte's payments API (Stripe Link) for one session: https://docs.notte.cc/docs/reference/api/payments. */
+function nottePayments(o: { at: string; base: string; headers: Record<string, string>; mode: 'test' | 'live'; apiKey: string }): Payments {
+  const call = async (url: string, init: RequestInit = {}): Promise<PaymentBody | null> => {
+    const res = await fetch(url, { ...init, headers: { ...o.headers, ...(init.headers ?? {}) } });
+    const body = (await res.json().catch(() => null)) as (PaymentBody & { message?: unknown; detail?: unknown }) | null;
+    if (!res.ok) throw new Error(`Notte payments: HTTP ${res.status}: ${excerpt(String(body?.message ?? body?.detail ?? body?.error_code ?? ''), o.apiKey)}`);
+    return body;
+  };
+  const link = (b: PaymentBody | null) => ({ status: text(b?.status) ?? 'unknown', connectionUrl: text(b?.connection_url), phrase: text(b?.connection_phrase) });
+  return {
+    mode: o.mode,
+    connection: async () => link(await call(`${o.base}/payments/connection?mode=${o.mode}`)),
+    connect: async () => link(await call(`${o.base}/payments/connect`, { method: 'POST', body: JSON.stringify({ mode: o.mode }) })),
+    request: async (p) =>
+      stateOf(
+        await call(`${o.at}/payments`, {
+          method: 'POST',
+          headers: { 'idempotency-key': p.idempotencyKey },
+          body: JSON.stringify({ amount: p.amount, currency: p.currency, merchant_url: p.merchantUrl, merchant_name: p.merchantName, description: p.description, mode: o.mode }),
+        }),
+      ),
+    get: async (id) => stateOf(await call(`${o.base}/payments/${encodeURIComponent(id)}`)),
+    async fillCard(field) {
+      const res = await fetch(`${o.at}/page/execute`, {
+        method: 'POST',
+        headers: o.headers,
+        body: JSON.stringify({ type: 'fill', selector: `input[autocomplete="${CARD_AUTOCOMPLETE[field]}"]`, value: CARD_PLACEHOLDER[field] }),
+      }).catch(() => null);
+      const body = (res ? await res.json().catch(() => null) : null) as { success?: unknown; action_executed?: unknown; message?: unknown; code?: unknown } | null;
+      const ok = body?.success === true && body.action_executed !== false;
+      return { ok, message: excerpt(String(body?.message ?? body?.code ?? (res ? res.status : 'unreachable')), o.apiKey) };
+    },
+  };
 }

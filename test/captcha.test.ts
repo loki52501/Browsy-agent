@@ -80,7 +80,7 @@ test('a hand-over sends the person a live link to the browser in their chat, and
       tools: [navigateTool(), ...captchaTools(), ...youTools()],
     }),
   );
-  const runner = createRunner({ store, browser: provider, agent: () => worker, handOver: async (task: Task, link: string) => void sent.push({ task: task.id, link }) });
+  const runner = createRunner({ store, browser: provider, agent: () => worker, tellPrivately: async (task: Task, text: string) => void sent.push({ task: task.id, link: /https:\S+/.exec(text)?.[0] ?? '' }) });
   store.append({ type: 'task.created', taskId: 't1' as TaskId, title: 'Shop', request: 'look', channel: { kind: 'telegram', chatId: 1 }, model: { endpoint: 'fake', model: 'm' } });
   runner.start('t1' as TaskId);
   for (let i = 0; i < 200 && sent.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
