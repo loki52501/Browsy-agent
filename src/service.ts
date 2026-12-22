@@ -22,8 +22,10 @@ import { openStore } from './store.ts';
 import { coreTools } from './tools/index.ts';
 import { openBaselines } from './watch/baseline.ts';
 import { createFixer, FIXER_INSTRUCTIONS, FIXER_OUTPUT } from './watch/fixer.ts';
-import { learnedTools } from './watch/learned.ts';
-import { openToolLibrary } from './watch/library.ts';
+import { siteKey } from './recipes/check.ts';
+import { openRecipeLibrary } from './recipes/library.ts';
+import { useRecipeTool } from './recipes/tool.ts';
+import { createRegistry } from './tools/registry.ts';
 import { createWatchMonitor } from './watch/monitor.ts';
 import { createRepair } from './watch/repair.ts';
 import { createToolSmith } from './watch/toolSmith.ts';
@@ -83,10 +85,13 @@ export async function startService(env: Record<string, string | undefined>, log:
 
   // Files the person sends are saved here, and only files in here can be read or uploaded by a tool.
   const filesDir = join(config.dataDir, 'files');
-  // Site notes from the library reach a worker on that site. Learned tools stay off: loading one imports
-  // model-written code into this process, and recipes replace them.
-  const library = openToolLibrary({ file: join(config.dataDir, 'watch', 'library.jsonl') });
-  const learned = learnedTools({ library, core: coreTools({ filesDir }), loadCode: false });
+  // The recipe library: a worker on a site gets its notes, and use_recipe listing its recipes. A recipe
+  // is data that our replayer carries out; nothing in it runs as code here.
+  const library = openRecipeLibrary({ file: join(config.dataDir, 'watch', 'recipes.jsonl'), onBadLine: (line) => log(`Recipe not loaded: ${line}`) });
+  const tools = createRegistry(coreTools({ filesDir }), {
+    recipeTool: (sites) => useRecipeTool(sites.flatMap((site) => library.recipesFor(site)), { record: (id, passed) => library.record(id, passed) }),
+  });
+  const siteNotes = (site: string): string[] => library.notes().filter((note) => siteKey(note.site) === siteKey(site)).map((note) => note.text);
   const users = new Map<number, UserStore>();
   const userOf = (chatId: number): UserStore => {
     let user = users.get(chatId);
@@ -98,7 +103,7 @@ export async function startService(env: Record<string, string | undefined>, log:
     browser,
     // One orchestrator per request, on the model the task was created with; the judge model checks its answer.
     agent: (task) =>
-      createCrew({ tools: learned.registry(), siteNotes: learned.notes, model: modelFor(task.model), outcome: createOutcome({ rubric: DEFAULT_RUBRIC, model: modelFor(store.state().models.judge) }), telemetry: monitor.telemetry }),
+      createCrew({ tools, siteNotes, model: modelFor(task.model), outcome: createOutcome({ rubric: DEFAULT_RUBRIC, model: modelFor(store.state().models.judge) }), telemetry: monitor.telemetry }),
     telemetry: monitor.telemetry,
     // What was said and done goes into the person's history, which searchHistory reads.
     onItem: (task, session, item) => void userOf(task.channel.chatId).remember(session, item).catch((err: unknown) => console.error(`Could not remember an item of task ${task.id}:`, err)),
@@ -139,8 +144,6 @@ export async function startService(env: Record<string, string | undefined>, log:
       fixer: createFixer({ agent: fixerAgent, traces }),
       smith: createToolSmith({ traces }),
       library,
-      learned,
-      learnTools: false,
       browser,
       telemetry: monitor.telemetry,
       file: join(config.dataDir, 'watch', 'fixes.jsonl'),

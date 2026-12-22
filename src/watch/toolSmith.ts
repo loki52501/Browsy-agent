@@ -1,21 +1,21 @@
-// The tool smith: turns a run that worked into a learned tool. The steps the agent took become the
-// tool's code, with each text it typed turned into an input, so the next agent does the same job in
-// one call. No coding agent is involved. `admit` is the only way a draft reaches agents: published
-// switched off, tested, and switched on as a trial only when all three runs pass.
-import type { BrowserProvider, FixId, ToolLibrary, ToolScope, ToolTestRun, ToolVersion, TraceSource } from '../contracts.ts';
+// The tool smith: turns a run that worked into a draft recipe. The steps the agent took become the
+// recipe's steps, as data, with each text it typed turned into an input, so the next agent does the
+// same job in one use_recipe call. Steps that did nothing, and presses a later press repeated to
+// better effect, are left out. After each step that is meant to change the page it adds a
+// wait_for, so a step that did nothing stops the replay instead of passing silently. No coding agent
+// is involved, and nothing is written as code.
+import type { FixId, Step, StepTarget, TraceSource } from '../contracts.ts';
 import type { SpanRecord } from '../monitor/model.ts';
-import { createToolTest } from './toolTest.ts';
+import type { RecipeDraft } from '../recipes/parse.ts';
 import { agentsOf, ANY_JOB, asRun } from './traces.ts';
 
-export type ToolDraft = Parameters<ToolLibrary['publish']>[0];
-
 export type SmithOptions = {
-  /** Text the final page shows when the tool did its job (or /pattern/): what the tool test looks for. */
+  /** Text the final page shows when the recipe did its job (or /pattern/): what the recipe test looks for. */
   success: string;
   name?: string;
   description?: string;
-  /** Default: the site the run worked on. */
-  scope?: ToolScope;
+  /** What went wrong without the recipe, in plain words. */
+  problem?: string;
   /** The agent whose steps to use, when several agents of the run used a browser. */
   agent?: string;
   fix?: FixId;
@@ -23,60 +23,99 @@ export type SmithOptions = {
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const slug = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-const lit = (value: unknown): string => JSON.stringify(value);
 
 /** The element a step used, from the label the agent records: the tool's first line, `type e2 (textbox "Search"): ok.`, or a bare `textbox "Search"`. */
 const ELEMENT_LABEL = /^(?:\w+ e\d+ \((\w+) "(.*)"\)[:.]|(\w+) "(.*)"$)/s;
 
-const HELPERS = `const refOf = async (browser, role, name) => {
-  const element = (await browser.observe()).elements.find((e) => e.role === role && e.name === name);
-  if (!element) throw new Error('There is no ' + role + ' "' + name + '" on the page.');
-  return element.ref;
-};
-const act = async (browser, action) => {
-  const result = await browser.act(action);
-  if (!result.ok) throw new Error(result.errorClass + ': ' + result.message);
-};`;
+/** Steps that act on the page, so a wait for their effect follows them. type counts only with submit. */
+const changesPage = (step: Step): boolean => step.kind === 'go_to' || step.kind === 'click' || step.kind === 'choose' || (step.kind === 'type' && step.submit === true);
+const targetOf = (step: Step | undefined): StepTarget | undefined => (step && 'target' in step ? step.target : undefined);
 
-type Built = { lines: string[]; inputs: Record<string, { type: 'string'; description: string }>; values: Record<string, unknown>; startUrl?: string };
+type Built = { steps: Step[]; inputs: Map<string, { description: string; value: string }>; startUrl?: string; lastTyped?: { target: StepTarget; input: string; text: string } };
 
-/** One recorded step as a line of the tool, or null for a step that only looked at the page. */
-function lineFor(span: SpanRecord, action: Record<string, unknown>, built: Built): string | null {
+function inputFor(built: Built, base: string, description: string, value: string): string {
+  let name = /^[a-z]/.test(base) ? base : `text_${base}`.replace(/_+$/, '') || 'text';
+  for (let n = 2; built.inputs.has(name); n++) name = `${base || 'text'}_${n}`;
+  built.inputs.set(name, { description, value });
+  return name;
+}
+
+/** One recorded step as a recipe step, or null for a step that only looked at the page or waited. */
+function stepFor(span: SpanRecord, action: Record<string, unknown>, built: Built): Step | null {
   const tool = typeof action.tool === 'string' ? action.tool : span.name;
-  if (span.attrs.effect === 'read' || tool === 'snapshot') return null;
+  if (span.attrs.effect === 'read' || tool === 'snapshot' || tool === 'wait') return null;
   const found = ELEMENT_LABEL.exec(typeof span.attrs.label === 'string' ? span.attrs.label : '');
-  const element = found ? [found[0], found[1] ?? found[3] ?? '', found[2] ?? found[4] ?? ''] : null;
-  const target = (): string => {
+  const element = found ? { role: found[1] ?? found[3] ?? '', name: found[2] ?? found[4] ?? '' } : null;
+  const target = (): StepTarget => {
     if (!element) throw new Error(`Step "${tool}" does not say which element it used, so it cannot be repeated.`);
-    return `await refOf(browser, ${lit(element[1])}, ${lit(element[2])})`;
+    return { role: element.role, name: { text: element.name } };
   };
-  if (tool === 'navigate' && typeof action.url === 'string' && URL.canParse(action.url)) {
+  if (tool === 'navigate' && typeof action.url === 'string' && /^https?:\/\//i.test(action.url) && URL.canParse(action.url)) {
     const url = new URL(action.url).href;
     built.startUrl ??= url;
-    return `await act(browser, { tool: 'navigate', url: ${lit(url)} });`;
+    return { kind: 'go_to', url: { text: url } };
   }
-  if (tool === 'click') return `await act(browser, { tool: 'click', ref: ${target()} });`;
+  if (tool === 'click') {
+    // A click on an option that holds what was just typed is a choice from the list the typing opened.
+    const typed = built.lastTyped;
+    built.lastTyped = undefined;
+    if (typed && element && element.name.toLowerCase().includes(typed.text.toLowerCase())) return { kind: 'choose', target: typed.target, value: { input: typed.input } };
+    return { kind: 'click', target: target() };
+  }
   if (tool === 'type' && typeof action.text === 'string') {
-    const ref = target();
-    const base = slug(element?.[2] ?? '') || 'text';
-    let input = base;
-    for (let n = 2; input in built.inputs; n++) input = `${base}_${n}`;
-    built.inputs[input] = { type: 'string', description: `Text for the ${element?.[1]} "${element?.[2]}".` };
-    built.values[input] = action.text;
-    return `await act(browser, { tool: 'type', ref: ${ref}, text: String(args[${lit(input)}])${action.submit === true ? ', submit: true' : ''} });`;
+    const at = target();
+    const input = inputFor(built, slug(element?.name ?? ''), `Text for the ${element?.role} "${element?.name}".`, action.text);
+    built.lastTyped = action.submit === true || action.text.trim() === '' ? undefined : { target: at, input, text: action.text.trim() };
+    return { kind: 'type', target: at, value: { input }, ...(action.submit === true ? { submit: true } : {}) };
   }
-  if (tool === 'scroll' && (action.direction === 'up' || action.direction === 'down')) return `await act(browser, { tool: 'scroll', direction: ${lit(action.direction)} });`;
-  if (tool === 'wait' && typeof action.seconds === 'number') return `await act(browser, { tool: 'wait', seconds: ${action.seconds} });`;
-  if (tool === 'run_js' && typeof action.code === 'string') return `await act(browser, { tool: 'run_js', code: ${lit(action.code)} });`;
-  throw new Error(`Step "${tool}" cannot be repeated by a learned tool yet.`);
+  if (tool === 'form_input' && (typeof action.value === 'string' || typeof action.value === 'number')) {
+    const at = target();
+    const input = inputFor(built, slug(element?.name ?? ''), `The option for the ${element?.role} "${element?.name}".`, String(action.value));
+    return { kind: 'choose', target: at, value: { input } };
+  }
+  if (tool === 'scroll' && (action.direction === 'up' || action.direction === 'down')) return { kind: 'scroll', direction: action.direction };
+  throw new Error(`Step "${tool}" cannot be repeated by a recipe.`);
+}
+
+/**
+ * Drops the wasted presses: a click that a later click on the same target repeats, when the later
+ * one opened a page and this one did not (Search pressed before the form was ready). A click that
+ * is meant to repeat, such as a counter, never navigates, so both stay.
+ */
+function withoutWasted(steps: Step[], effects: string[]): Step[] {
+  const same = (a: Step, b: Step): boolean => a.kind === 'click' && b.kind === 'click' && JSON.stringify(a.target) === JSON.stringify(b.target);
+  return steps.filter((step, index) => {
+    if (step.kind !== 'click' || effects[index] === 'navigated') return true;
+    return !steps.some((later, at) => at > index && same(step, later) && effects[at] === 'navigated');
+  });
+}
+
+/**
+ * A wait after each step that changes the page: for the next step's target, or after the last such
+ * step for the success text when the text holds no input's value. With neither, the wait only needs
+ * the page to have changed.
+ */
+function withWaits(steps: Step[], success: string, values: string[]): Step[] {
+  const out: Step[] = [];
+  const lastActing = steps.findLastIndex(changesPage);
+  for (const [index, step] of steps.entries()) {
+    out.push(step);
+    if (!changesPage(step)) continue;
+    const next = targetOf(steps[index + 1]);
+    const plainSuccess = !/^\/.+\/[a-z]*$/s.test(success) && !values.some((value) => value !== '' && success.includes(value));
+    if (next) out.push({ kind: 'wait_for', target: next });
+    else if (index === lastActing && plainSuccess) out.push({ kind: 'wait_for', text: { text: success } });
+    else out.push({ kind: 'wait_for' });
+  }
+  return out;
 }
 
 export interface ToolSmith {
   /**
-   * A draft tool from the steps of a run that worked: `trace` is what the trace source gives for
+   * A draft recipe from the steps of a run that worked: `trace` is what the trace source gives for
    * the task. Rejects when the run did not end well or a step cannot be repeated.
    */
-  fromWorkingRun(trace: unknown, opts: SmithOptions): Promise<ToolDraft>;
+  fromWorkingRun(trace: unknown, opts: SmithOptions): Promise<RecipeDraft>;
 }
 
 export function createToolSmith(deps: { traces: TraceSource }): ToolSmith {
@@ -88,71 +127,40 @@ export function createToolSmith(deps: { traces: TraceSource }): ToolSmith {
       const [agent, ...others] = drivers;
       if (!agent) throw new Error('No agent in this run used a browser.');
       if (others.length > 0) throw new Error(`Several agents in this run used a browser (${drivers.map((a) => a.task.agent).join(', ')}): name one.`);
-      if (agent.task.status !== 'ok') throw new Error(`Agent "${agent.task.agent}" ended as ${agent.task.status}: a tool is only learned from a run that worked.`);
+      if (agent.task.status !== 'ok') throw new Error(`Agent "${agent.task.agent}" ended as ${agent.task.status}: a recipe is only learned from a run that worked.`);
       if (!agent.site) throw new Error('The run does not say which site it worked on.');
 
-      const built: Built = { lines: [], inputs: {}, values: {} };
+      const built: Built = { steps: [], inputs: new Map() };
+      const effects: string[] = [];
       for (const span of agent.steps) {
-        if (span.status !== 'ok') continue;
+        if (span.status !== 'ok' || span.attrs.effect === 'none') continue;
         const payload = await deps.traces.getPayload(span.spanId);
         const action = isObject(payload) && isObject(payload.input) ? payload.input : {};
-        const line = lineFor(span, action, built);
-        if (line) built.lines.push(line);
+        const step = stepFor(span, action, built);
+        if (step) {
+          built.steps.push(step);
+          effects.push(String(span.attrs.effect ?? ''));
+        }
       }
-      if (built.lines.length === 0) throw new Error('The run has no step that can be repeated.');
+      built.steps = withoutWasted(built.steps, effects);
+      if (built.steps.length === 0) throw new Error('The run has no step that can be repeated.');
 
-      const required = Object.keys(built.inputs);
-      const code = `${HELPERS}
-export default {
-  check(args) {
-    const missing = ${lit(required)}.filter((name) => typeof args[name] !== 'string');
-    return missing.length === 0 ? { ok: true } : { ok: false, message: 'Missing text inputs: ' + missing.join(', ') };
-  },
-  async run(args, ctx) {
-    const browser = ctx.browser;
-    if (!browser) return { kind: 'error', errorClass: 'no_browser', message: 'This tool needs a browser.' };
-    try {
-${built.lines.map((line) => `      ${line}`).join('\n')}
-      const page = await browser.observe();
-      return { kind: 'ok', output: page.title + '\\n' + page.text };
-    } catch (err) {
-      return { kind: 'error', errorClass: 'step_failed', message: String((err && err.message) || err) };
-    }
-  },
-};
-`;
-      // A tool name starts with a letter; a site that is an address does not.
+      // A recipe name starts with a letter; a site that is an address does not.
       const fromSite = slug(`${agent.site.replace(/^www\./, '')}_${agent.job === ANY_JOB ? agent.task.agent : agent.job}`);
       const name = opts.name ?? (/^[a-z]/.test(fromSite) ? fromSite : `site_${fromSite}`).slice(0, 64);
+      const values = [...built.inputs.values()].map((input) => input.value);
       return {
         name,
-        scope: opts.scope ?? { kind: 'site', host: agent.site },
-        description: opts.description ?? `On ${agent.site}: ${run.summary.goal || agent.task.agent}. Learned from a run that took ${agent.steps.length} steps.`,
-        inputs: { type: 'object', properties: built.inputs, required },
-        code,
-        test: { startUrl: built.startUrl ?? `https://${agent.site}/`, inputs: built.values, success: opts.success },
+        scope: { kind: 'site', host: agent.site },
+        problem: opts.problem ?? `The agent took ${agent.steps.length} steps.`,
+        description: opts.description ?? `On ${agent.site}: ${run.summary.goal || agent.task.agent}.`,
+        inputs: [...built.inputs].map(([input, { description }]) => ({ name: input, description, required: true })),
+        steps: withWaits(built.steps, opts.success, values),
+        test: { startUrl: built.startUrl ?? `https://${agent.site}/`, inputs: Object.fromEntries([...built.inputs].map(([input, { value }]) => [input, value])), success: opts.success },
         status: 'draft',
         on: false,
         from: { trace: run.summary.traceId, ...(opts.fix ? { fix: opts.fix } : {}) },
       };
     },
   };
-}
-
-export type Admission = { version: ToolVersion; runs: ToolTestRun[]; verdict: 'pass' | 'fail' };
-
-/**
- * Publishes a draft switched off, tests it, and on three passes out of three makes it a trial
- * version agents get. A draft that fails stays in the library as a draft, switched off, with its
- * runs returned to say why.
- */
-export async function admit(draft: ToolDraft, deps: { library: ToolLibrary; browser: BrowserProvider; signal?: AbortSignal }): Promise<Admission> {
-  const published = await deps.library.publish({ ...draft, status: 'draft', on: false });
-  const test = createToolTest({ version: published, browser: deps.browser, signal: deps.signal });
-  const runs = await test.run();
-  const verdict = test.verdict(runs);
-  if (verdict === 'fail') return { version: published, runs, verdict };
-  await deps.library.setStatus(published.id, 'trial');
-  await deps.library.setOn({ id: published.id }, true);
-  return { version: { ...published, status: 'trial', on: true }, runs, verdict };
 }

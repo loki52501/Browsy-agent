@@ -126,25 +126,29 @@ test('the registry gives each level its tools: a worker drives the browser, ever
   for (const t of registry.forLevel('worker')) assert.equal((t.inputs as { type?: string }).type, 'object', `${t.name} describes its inputs`);
 });
 
-test('a learned tool is offered only on its site or kind of site; it can be replaced by its next version but can never replace a core tool', () => {
-  const learned = (name: string, scope: Tool['scope'], description = 'v1'): Tool => ({ ...tool('find'), name, description, family: 'learned', scope });
-  const mine = createRegistry([tool('click')], { kindOf: (host) => (host === 'skyscanner.com' ? 'flights' : undefined) });
-  mine.add(learned('cleartrip_fares', { kind: 'site', host: 'cleartrip.com' }));
-  mine.add(learned('flight_dates', { kind: 'kind', siteKind: 'flights' }));
-  const names = (site?: string): string[] => mine.forLevel('worker', site).map((t) => t.name);
+test('use_recipe is offered to a worker on a site that has recipes; a scoped tool only on its site; nothing replaces a core tool', () => {
+  const scoped = (name: string, scope: Tool['scope']): Tool => ({ ...tool('find'), name, family: 'recipe', scope });
+  const asked: string[][] = [];
+  const recipeTool = (sites: string[]): Tool | undefined => (asked.push(sites), sites.includes('cleartrip.com') ? scoped('use_recipe', { kind: 'everywhere' }) : undefined);
+  const mine = createRegistry([tool('click')], { kindOf: (host) => (host === 'skyscanner.com' ? 'flights' : undefined), recipeTool });
+  mine.add(scoped('cleartrip_only', { kind: 'site', host: 'cleartrip.com' }));
+  mine.add(scoped('flights_only', { kind: 'kind', siteKind: 'flights' }));
+  const names = (site?: string | string[]): string[] => mine.forLevel('worker', site).map((t) => t.name);
   assert.deepEqual(names(), ['click']);
-  assert.deepEqual(names('https://www.cleartrip.com/flights/results?x=1'), ['click', 'cleartrip_fares']);
-  assert.deepEqual(names('cleartrip.com'), ['click', 'cleartrip_fares']);
-  assert.deepEqual(names('www.skyscanner.com'), ['click', 'flight_dates']);
+  assert.deepEqual(names('https://www.cleartrip.com/flights/results?x=1'), ['click', 'cleartrip_only', 'use_recipe']);
+  assert.deepEqual(names(['example.com', 'cleartrip.com']), ['click', 'cleartrip_only', 'use_recipe']);
+  assert.deepEqual(names('www.skyscanner.com'), ['click', 'flights_only']);
   assert.deepEqual(names('example.com'), ['click']);
   assert.deepEqual(mine.forLevel('orchestrator', 'cleartrip.com'), []);
+  assert.deepEqual(asked.at(-1), ['example.com'], 'sites are passed as hosts');
 
-  mine.add(learned('cleartrip_fares', { kind: 'site', host: 'cleartrip.com' }, 'v2'));
-  assert.equal(mine.get('cleartrip_fares')?.description, 'v2');
-  assert.throws(() => mine.add(learned('click', { kind: 'everywhere' })), /already registered/);
+  assert.throws(() => mine.add(scoped('cleartrip_only', { kind: 'site', host: 'cleartrip.com' })), /already registered/);
+  assert.throws(() => mine.add(scoped('click', { kind: 'everywhere' })), /already registered/);
   assert.throws(() => mine.add(tool('click')), /already registered/);
   assert.equal(mine.get('click'), tool('click'));
-  assert.equal(mine.get('nothing'), undefined);
+  assert.equal(mine.get('use_recipe'), undefined, 'use_recipe is made per worker, never registered');
+  const shadow = createRegistry([{ ...tool('find'), name: 'use_recipe' }], { recipeTool });
+  assert.equal(shadow.forLevel('worker', 'cleartrip.com').filter((t) => t.name === 'use_recipe').length, 1, 'a registered tool of the name is not doubled');
 });
 
 test('check refuses bad arguments, the wrong level and a code action over 5 lines, each with the reason; run refuses the same without touching anything', async () => {

@@ -246,7 +246,6 @@ export interface TaskControl {
 // =====================================================================
 
 export type SessionId = string & { readonly __brand: 'SessionId' };
-export type ToolVersionId = string & { readonly __brand: 'ToolVersionId' };
 export type FlagId = string & { readonly __brand: 'FlagId' };
 export type FixId = string & { readonly __brand: 'FixId' };
 
@@ -271,7 +270,7 @@ export type Item =
 
 // ---------- Tool ----------
 
-export type ToolFamily = 'browser' | 'team' | 'you' | 'reading' | 'learned' | 'recipe' | 'code';
+export type ToolFamily = 'browser' | 'team' | 'you' | 'reading' | 'recipe' | 'code';
 /** Everywhere, one site (host), or a kind of site such as 'flights'. */
 export type ToolScope = { kind: 'everywhere' } | { kind: 'site'; host: string } | { kind: 'kind'; siteKind: string };
 
@@ -321,8 +320,8 @@ export interface Tool<A extends Record<string, unknown> = Record<string, unknown
 export interface ToolRegistry {
   add(tool: Tool): void;
   get(name: string): Tool | undefined;
-  /** The tools a level may use on a site, learned tools for that site included. */
-  forLevel(level: Level, site?: string): Tool[];
+  /** The tools a level may use on a site or sites; a worker also gets use_recipe for their recipes. */
+  forLevel(level: Level, site?: string | string[]): Tool[];
 }
 
 // ---------- Model ----------
@@ -490,7 +489,7 @@ export type Flag = {
   at: number;
 };
 
-export type FixKind = 'site_note' | 'learned_tool' | 'bug_report';
+export type FixKind = 'site_note' | 'recipe' | 'bug_report';
 export type Fix = {
   id: FixId;
   flag: FlagId;
@@ -501,49 +500,7 @@ export type Fix = {
   status: 'proposed' | 'testing' | 'accepted' | 'rejected';
 };
 
-export type ToolStatus = 'draft' | 'trial' | 'trusted' | 'retired';
-/** One immutable version of a learned tool. A tool is never edited in place: a change is a new version. */
-export type ToolVersion = {
-  id: ToolVersionId;
-  name: string;
-  version: number;
-  scope: ToolScope;
-  description: string;
-  inputs: Record<string, unknown>;
-  /** Source of a module whose default export implements Tool. */
-  code: string;
-  test: ToolTestSpec;
-  status: ToolStatus;
-  score: { uses: number; passed: number };
-  on: boolean;
-  from: { fix?: FixId; trace?: string };
-  createdAt: number;
-};
-
-export type ToolTestSpec = { startUrl: string; inputs: Record<string, unknown>; success: string };
-export type ToolTestRun = { n: number; passed: boolean; detail: string; ms: number };
-
-export interface ToolTest {
-  readonly version: ToolVersion;
-  /** Refuses paying, passwords, sending, deleting and other sites, read from the code. */
-  safetyCheck(code: string): CheckResult;
-  /** Three runs, each in a fresh browser. */
-  run(): Promise<ToolTestRun[]>;
-  verdict(runs: ToolTestRun[]): 'pass' | 'fail';
-}
-
 export type SiteNote = { site: string; text: string; from?: FixId; at: number };
-
-export interface ToolLibrary {
-  /** Tools on and not retired, and notes, for the next agent on this site. */
-  forSite(site: string, siteKind?: string): Promise<{ tools: ToolVersion[]; notes: SiteNote[] }>;
-  publish(version: Omit<ToolVersion, 'id' | 'version' | 'score' | 'createdAt'>): Promise<ToolVersion>;
-  setStatus(id: ToolVersionId, status: ToolStatus): Promise<void>;
-  retire(name: string): Promise<void>;
-  record(id: ToolVersionId, passed: boolean): Promise<void>;
-  setOn(target: { id: ToolVersionId } | 'all', on: boolean): Promise<void>;
-  addNote(note: SiteNote): Promise<void>;
-}
 
 export type TraceFilter = { site?: string; since?: number; status?: string; limit?: number };
 
@@ -567,7 +524,7 @@ export interface Monitor {
 
 // ---------- recipes ----------
 // A recipe is a saved way through one job on one site, as data. One replayer of ours carries it out;
-// nothing in a recipe is imported, evaluated or executed in the service. It replaces ToolVersion.code.
+// nothing in a recipe is imported, evaluated or executed in the service.
 
 export type RecipeId = string & { readonly __brand: 'RecipeId' };
 

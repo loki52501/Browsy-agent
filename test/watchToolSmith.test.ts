@@ -8,23 +8,28 @@ import { findChrome, localChrome } from '../src/browser/local.ts';
 import type { SpanRecord } from '../src/monitor/model.ts';
 import { createMemoryTelemetry } from '../src/monitor/store/memory.ts';
 import type { TelemetryStore } from '../src/monitor/store/TelemetryStore.ts';
-import { openToolLibrary } from '../src/watch/library.ts';
-import { admit, createToolSmith } from '../src/watch/toolSmith.ts';
-import { safetyCheck } from '../src/watch/toolTest.ts';
+import { safetyCheck } from '../src/recipes/check.ts';
+import { openRecipeLibrary } from '../src/recipes/library.ts';
+import { admit } from '../src/recipes/test.ts';
+import { createToolSmith } from '../src/watch/toolSmith.ts';
 import { catscanTraces } from '../src/watch/traces.ts';
+import { startRecipeSite } from './recipeSite.ts';
 import { startSite } from './site.ts';
 import { span, T0 } from './watchSpans.ts';
 
 const skip = findChrome() ? false : 'Chrome not found: install Google Chrome or set BROWSY_CHROME to run the browser tests';
 
 let site: Awaited<ReturnType<typeof startSite>>;
+let fly: Awaited<ReturnType<typeof startRecipeSite>>;
 let tempDir = '';
 before(async () => {
   site = await startSite();
+  fly = await startRecipeSite();
   tempDir = mkdtempSync(join(tmpdir(), 'browsy-smith-'));
 });
 after(async () => {
   await site.close();
+  await fly.close();
   rmSync(tempDir, { recursive: true, force: true });
 });
 
@@ -55,7 +60,7 @@ const searchRun = (): Recorded[] => [
   { action: { tool: 'type', ref: 'e2', text: 'red shoes', submit: true }, label: 'type e2 (textbox "Search"): ok.', effect: 'navigated' },
 ];
 
-test('a working run becomes a draft tool: its steps as code, what it typed as an input, switched off', async () => {
+test('a working run becomes a draft recipe: its steps as data, what it typed as an input, a wait after each change, switched off', async () => {
   const store = createMemoryTelemetry();
   const traces = catscanTraces(store);
   const task = await recordRun(store, 'task-search', searchRun());
@@ -63,15 +68,47 @@ test('a working run becomes a draft tool: its steps as code, what it typed as an
 
   assert.equal(draft.name, 'site_127_0_0_1_search');
   assert.deepEqual(draft.scope, { kind: 'site', host: '127.0.0.1' });
-  assert.deepEqual(draft.inputs, { type: 'object', properties: { search: { type: 'string', description: 'Text for the textbox "Search".' } }, required: ['search'] });
+  assert.deepEqual(draft.inputs, [{ name: 'search', description: 'Text for the textbox "Search".', required: true }]);
+  assert.deepEqual(draft.steps, [
+    { kind: 'go_to', url: { text: `${site.url}/` } },
+    { kind: 'wait_for', target: { role: 'textbox', name: { text: 'Search' } } },
+    { kind: 'type', target: { role: 'textbox', name: { text: 'Search' } }, value: { input: 'search' }, submit: true },
+    { kind: 'wait_for' },
+  ]);
   assert.deepEqual(draft.test, { startUrl: `${site.url}/`, inputs: { search: 'red shoes' }, success: 'You searched for: red shoes' });
   assert.deepEqual([draft.status, draft.on], ['draft', false]);
   assert.deepEqual(draft.from, { trace: 'task-search', fix: 'fix-1' });
-  assert.deepEqual(safetyCheck(draft.code, ['127.0.0.1']), { ok: true });
-  assert.doesNotMatch(draft.code, /oops|e9|e2/, 'the failed step and the run\'s element refs are not in the tool');
+  assert.deepEqual(safetyCheck(draft), { ok: true });
+  assert.doesNotMatch(JSON.stringify(draft.steps), /oops|e9|e2/, "the failed step and the run's element refs are not in the recipe");
 });
 
-test('a tool is only learned from a run that worked and whose steps can be repeated', async () => {
+/** The Cleartrip case: Search pressed before the origin was set, then the origin picked from the list. */
+const flightRun = (): Recorded[] => [
+  { action: { tool: 'navigate', url: `${fly.url}/` }, label: `navigate ${fly.url}/`, effect: 'navigated' },
+  { action: { tool: 'click', ref: 'e3' }, label: 'click e3 (button "Search"): ok.', effect: 'changed' },
+  { action: { tool: 'click', ref: 'e6' }, label: 'click e6 (button "Nothing"): ok.', effect: 'none' },
+  { action: { tool: 'type', ref: 'e1', text: 'New Delhi' }, label: 'type e1 (textbox "From"): ok.' },
+  { action: { tool: 'click', ref: 'e9' }, label: 'click e9 (option "New Delhi, IN - Indira Gandhi Airport (DEL)"): ok.' },
+  { action: { tool: 'click', ref: 'e3' }, label: 'click e3 (button "Search"): ok.', effect: 'navigated' },
+];
+
+test('a click on the option the typing opened becomes choose, and the recipe passes its test', { skip }, async () => {
+  const store = createMemoryTelemetry();
+  const traces = catscanTraces(store);
+  const trace = await traces.getTrace(await recordRun(store, 'task-fly', flightRun()));
+  const draft = await createToolSmith({ traces }).fromWorkingRun(trace, { success: 'Flights from DEL', name: 'set_origin' });
+  assert.deepEqual(
+    draft.steps.map((step) => step.kind),
+    ['go_to', 'wait_for', 'type', 'choose', 'wait_for', 'click', 'wait_for'],
+    'the Search pressed before the origin was set is left out',
+  );
+  assert.deepEqual(draft.steps[3], { kind: 'choose', target: { role: 'textbox', name: { text: 'From' } }, value: { input: 'from' } });
+  assert.deepEqual(draft.steps.at(-1), { kind: 'wait_for', text: { text: 'Flights from DEL' } });
+  const admission = await admit(draft, { library: openRecipeLibrary(), browser: localChrome({ tempDir }), replay: { waitMs: 3000 } });
+  assert.deepEqual(admission.runs.map((r) => r.detail), ['passed', 'passed', 'passed']);
+});
+
+test('a recipe is only learned from a run that worked and whose steps can be repeated', async () => {
   const store = createMemoryTelemetry();
   const traces = catscanTraces(store);
   const smith = createToolSmith({ traces });
@@ -89,22 +126,22 @@ test('a tool is only learned from a run that worked and whose steps can be repea
   await assert.rejects(smith.fromWorkingRun(null, opts), /not a trace/);
 });
 
-test('from a working run to a tested tool in the library: admitted on three passes, kept off when the test fails', { skip }, async () => {
+test('from a working run to a tested recipe in the library: admitted on three passes, kept off when the test fails', { skip }, async () => {
   const store = createMemoryTelemetry();
   const traces = catscanTraces(store);
   const smith = createToolSmith({ traces });
-  const library = openToolLibrary();
+  const library = openRecipeLibrary();
   const browser = localChrome({ tempDir });
   const trace = await traces.getTrace(await recordRun(store, 'task-search', searchRun()));
 
-  const good = await admit(await smith.fromWorkingRun(trace, { success: 'You searched for: red shoes' }), { library, browser });
+  const good = await admit(await smith.fromWorkingRun(trace, { success: 'You searched for: red shoes' }), { library, browser, replay: { waitMs: 3000 } });
   assert.equal(good.verdict, 'pass');
   assert.deepEqual(good.runs.map((r) => r.passed), [true, true, true]);
-  assert.deepEqual([good.version.id, good.version.status, good.version.on], ['site_127_0_0_1_search@1', 'trial', true]);
-  assert.deepEqual((await library.forSite('127.0.0.1')).tools.map((t) => [t.id, t.status]), [['site_127_0_0_1_search@1', 'trial']]);
+  assert.deepEqual([good.recipe.id, good.recipe.status, good.recipe.on], ['site_127_0_0_1_search@1', 'trial', true]);
+  assert.deepEqual(library.recipesFor('127.0.0.1').map((r) => [r.id, r.status]), [['site_127_0_0_1_search@1', 'trial']]);
 
-  const bad = await admit(await smith.fromWorkingRun(trace, { success: 'Your order is confirmed' }), { library, browser });
+  const bad = await admit(await smith.fromWorkingRun(trace, { success: 'Your order is confirmed' }), { library, browser, replay: { waitMs: 500 } });
   assert.equal(bad.verdict, 'fail');
-  assert.deepEqual([bad.version.id, library.get(bad.version.id)!.status, library.get(bad.version.id)!.on], ['site_127_0_0_1_search@2', 'draft', false]);
-  assert.deepEqual((await library.forSite('127.0.0.1')).tools.map((t) => t.id), ['site_127_0_0_1_search@1'], 'agents keep the version that passed');
+  assert.deepEqual([bad.recipe.id, library.get(bad.recipe.id)!.status, library.get(bad.recipe.id)!.on], ['site_127_0_0_1_search@2', 'draft', false]);
+  assert.deepEqual(library.recipesFor('127.0.0.1').map((r) => r.id), ['site_127_0_0_1_search@1'], 'agents keep the version that passed');
 });

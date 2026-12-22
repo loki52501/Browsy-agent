@@ -32,7 +32,7 @@ export function coreTools(opts: CoreToolOptions): Tool[] {
   return [...browserTools(opts), ...youTools(), ...readingTools(opts)];
 }
 
-/** A registry that starts with the built-in tools. Learned tools are added to it by the tool library. */
+/** A registry that starts with the built-in tools. */
 export function coreRegistry(opts: CoreToolOptions & { kindOf?: (host: string) => string | undefined }): ToolRegistry {
   return createRegistry(coreTools(opts), { kindOf: opts.kindOf });
 }

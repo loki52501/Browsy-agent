@@ -1,22 +1,24 @@
-// Learning a tool, end to end through the service with BROWSY_WATCH=on: a fake Telegram, a scripted
+// Learning a recipe, end to end through the service with BROWSY_WATCH=on: a fake Telegram, a scripted
 // model and local headless Chrome on the test site. Task 1's worker struggles (three clicks on a
 // ref that is gone) before it searches; the watch monitor flags the error streak; after the answer
-// the fixer proposes a learned tool; the tool smith makes it from the worker's steps; it passes its
-// three test runs and is published; task 2's worker on the same site is offered it and uses it.
+// the fixer proposes a recipe; the tool smith makes it from the worker's steps, as data; it passes
+// its three test runs and is published; task 2's worker on the same site is offered use_recipe
+// listing it, and uses it.
 //
 //   node explore/learn/scripted.ts           runs it and prints what happened
 //   node explore/learn/scripted.ts --serve   then keeps the service up to read on the Trace screen
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Fix, Flag, ToolVersion } from '../../src/contracts.ts';
+import type { Fix, Flag, Recipe } from '../../src/contracts.ts';
 import { startService, type Service } from '../../src/service.ts';
-import { openToolLibrary } from '../../src/watch/library.ts';
+import { openRecipeLibrary } from '../../src/recipes/library.ts';
+import { USE_RECIPE } from '../../src/recipes/tool.ts';
 import { fakeKey } from '../../test/modelFake.ts';
 import { botToken, CHAT, fakeTelegram, serve, until, type Json } from '../../test/serviceFakes.ts';
 import { startSite } from '../../test/site.ts';
 
-export const TOOL = 'search_test_shop';
+export const RECIPE = 'search_test_shop';
 const REQUESTS = ['What does the test shop say when you search for blue kettle?', 'What does the test shop say when you search for red teapot?'];
 const termOf = (request: string): string => /search for (.+)\?$/.exec(request)?.[1] ?? '';
 const workerTask = (site: string, term: string): string => `Search the shop at ${site}/ for ${term} and report the line it shows.`;
@@ -39,11 +41,11 @@ function play(site: string, offered: Map<string, string[]>) {
     if (system.startsWith("You are Browsy's fixer")) {
       return say(
         JSON.stringify({
-          kind: 'learned_tool',
+          kind: 'recipe',
           what: 'The worker clicked an element that was no longer on the page three times before it used the search box.',
-          change: 'search_test_shop(search): opens the shop, types the text into the Search box and submits it, then returns the results page.',
+          change: 'search_test_shop(search): opens the shop, types the text into the Search box and submits it, then shows the results page.',
           coreGap: false,
-          tool: TOOL,
+          recipe: RECIPE,
           success: 'You searched for',
         }),
       );
@@ -58,8 +60,8 @@ function play(site: string, offered: Map<string, string[]>) {
     if (term) {
       offered.set(term, tools);
       const answer = (): Json => say(/You searched for: [^\n"\\]*/.exec(seen)?.[0] ?? 'The search showed nothing.');
-      if (tools.includes(TOOL)) return results.length === 0 ? call(TOOL, { search: term }) : answer();
-      // No tool for this yet: the worker fumbles with a ref that is gone, then finds the search box.
+      if (tools.includes(USE_RECIPE)) return results.length === 0 ? call(USE_RECIPE, { name: RECIPE, inputs: { search: term } }) : answer();
+      // No recipe for this yet: the worker fumbles with a ref that is gone, then finds the search box.
       if (results.length === 0) return call('navigate', { url: `${site}/` });
       if (results.length <= 3) return call('click', { ref: 'e999' });
       if (results.length === 4) return call('type', { ref: /^(e\d+) textbox "Search"/m.exec(seen)?.[1] ?? 'e0', text: term, submit: true });
@@ -74,7 +76,7 @@ export type LearnRun = {
   answers: string[];
   flags: Flag[];
   fixes: Fix[];
-  versions: ToolVersion[];
+  recipes: Recipe[];
   /** The tools each worker was offered, by search term. */
   offered: Map<string, string[]>;
   service: Service;
@@ -144,7 +146,7 @@ export async function learnRun(dataDir: string, opts: { panelPort?: number } = {
     answers: [telegram.sent[3] ?? '', telegram.sent[5] ?? ''],
     flags: latest(readLines<Flag>(join(dataDir, 'watch', 'flags.jsonl'))),
     fixes: latest(readLines<Fix>(fixesFile)),
-    versions: openToolLibrary({ file: join(dataDir, 'watch', 'library.jsonl') }).versions(),
+    recipes: openRecipeLibrary({ file: join(dataDir, 'watch', 'recipes.jsonl') }).versions(),
     offered,
     service,
     log,
@@ -160,8 +162,8 @@ if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
   console.log('\nAnswers:', run.answers);
   console.log('Flags:', run.flags.map((f) => `${f.kind} ${f.severity} on ${f.site} (${f.status})`));
   console.log('Fixes:', run.fixes.map((f) => `${f.kind} ${f.status}: ${f.change}`));
-  console.log('Tools:', run.versions.map((v) => `${v.id} ${v.status} on=${v.on} uses=${v.score.uses} passed=${v.score.passed} from trace ${v.from.trace}`));
-  console.log('Offered:', Object.fromEntries([...run.offered].map(([term, tools]) => [term, tools.filter((t) => !['navigate', 'click', 'type'].includes(t)).length + ' more, learned: ' + tools.includes(TOOL)])));
+  console.log('Recipes:', run.recipes.map((r) => `${r.id} ${r.status} on=${r.on} uses=${r.score.uses} passed=${r.score.passed} from trace ${r.from.trace}: ${r.steps.length} steps`));
+  console.log('Offered:', Object.fromEntries([...run.offered].map(([term, tools]) => [term, 'use_recipe: ' + tools.includes(USE_RECIPE)])));
   console.log(`Data: ${dataDir}`);
   if (serving) console.log(`Trace screen: ${run.service.panelUrl}/monitor (Ctrl-C to stop)`);
   else await run.close();

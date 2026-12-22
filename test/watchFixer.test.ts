@@ -112,20 +112,20 @@ test('collect: evidence is the run, its core failures, and the text; a task with
   assert.match(none.text, /Nothing was recorded/);
 });
 
-test('a learned tool is never proposed over a gap in the core', async () => {
-  const tool = { kind: 'learned_tool', what: 'Finding showings takes nine clicks.', change: 'films_showings(date): open the calendar, pick the date, read the list.' };
+test('a recipe is never proposed over a gap in the core', async () => {
+  const tool = { kind: 'recipe', what: 'Finding showings takes nine clicks.', change: 'films_showings(date): open the calendar, pick the date, read the list.' };
 
-  // The run is clean and the agent sees no core gap: the tool stands.
+  // The run is clean and the agent sees no core gap: the recipe stands.
   const clean = createMemoryTelemetry();
   const cleanFlag = await loopingRun(clean);
   const kept = await createFixer({ agent: scriptedAgent({ result: answer({ ...tool, coreGap: false }) }).agent, traces: catscanTraces(clean) }).propose(cleanFlag);
-  assert.equal(kept.kind, 'learned_tool');
+  assert.equal(kept.kind, 'recipe');
   assert.equal(kept.change, tool.change);
 
   // The agent itself says the core should have handled it.
   const admitted = await createFixer({ agent: scriptedAgent({ result: answer({ ...tool, coreGap: true }) }).agent, traces: catscanTraces(clean) }).propose(cleanFlag);
   assert.equal(admitted.kind, 'bug_report');
-  assert.match(admitted.change, /films_showings/, 'the tool idea is kept in the report');
+  assert.match(admitted.change, /films_showings/, 'the recipe idea is kept in the report');
 
   // The agent sees no gap, but a core step failed in our own code during the run.
   const broken = createMemoryTelemetry();

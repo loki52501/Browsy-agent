@@ -1,7 +1,7 @@
 // The fixer: an agent started once per flag. It is handed the whole run as text, decides whether
-// the cause is the site (a note for the next agent), a missing tool (a learned tool) or our own code
-// (a bug report), and that becomes a proposed Fix. One rule is not left to the agent: a learned tool
-// is never proposed for a run in which the core itself failed.
+// the cause is the site (a note for the next agent), a way through a job worth saving (a recipe) or
+// our own code (a bug report), and that becomes a proposed Fix. One rule is not left to the agent: a
+// recipe is never proposed for a run in which the core itself failed.
 import { randomUUID } from 'node:crypto';
 import type { Agent, Fix, FixId, FixKind, Flag, SessionResult, TraceSource } from '../contracts.ts';
 import type { SpanRecord } from '../monitor/model.ts';
@@ -17,8 +17,8 @@ export type Evidence = {
   text: string;
 };
 
-/** For a learned tool, `tool` names it and gives the text its final page shows when it did its job. */
-export type Diagnosis = { kind: FixKind; what: string; change: string; tool?: { name: string; success: string } };
+/** For a recipe, `recipe` names it and gives the text its final page shows when it did its job. */
+export type Diagnosis = { kind: FixKind; what: string; change: string; recipe?: { name: string; success: string } };
 
 export interface Fixer {
   /** Reads the flag's run and the payloads of its evidence spans. */
@@ -41,32 +41,32 @@ export const FIXER_INSTRUCTIONS = `You are Browsy's fixer. A monitor flagged a b
 
 Find the one cause, then choose one kind of fix:
 - site_note: the site behaves in a way the next agent only needs to be told. "change" is the note, one or two sentences an agent can act on.
-- learned_tool: the agent needed many steps for something this site always needs, and one tool could do it in one call. "change" names the tool, its inputs and the steps it takes.
+- recipe: the agent found the way through a job this site always needs only after wasted steps, and the steps that worked can be saved and replayed. "change" names the recipe, its inputs and the steps it takes.
 - bug_report: Browsy's own code is at fault. A core tool failed, lied about what it did, or lacks something every site needs. "change" is the report: what failed, where, and what the core should do instead.
 
-A learned tool must never cover for a gap in the core. If a better core tool would have handled this on any site, set "coreGap" to true and choose bug_report.
+A recipe must never cover for a gap in the core. If a better core tool would have handled this on any site, set "coreGap" to true and choose bug_report.
 
-For a learned_tool, also give "tool": its name in lower case with underscores, and "success", a short text the page shows once the tool has done its job.
+For a recipe, also give "recipe": its name in lower case with underscores, and "success", a short text the page shows once the recipe has done its job.
 
 Answer with one JSON object and nothing else:
-{"kind": "site_note" | "learned_tool" | "bug_report", "what": "what went wrong, in plain words", "change": "the fix", "coreGap": true | false, "tool": "name", "success": "text"}`;
+{"kind": "site_note" | "recipe" | "bug_report", "what": "what went wrong, in plain words", "change": "the fix", "coreGap": true | false, "recipe": "name", "success": "text"}`;
 
 /** The fixer agent's output shape, for its AgentSpec. */
 export const FIXER_OUTPUT: Record<string, unknown> = {
   type: 'object',
   properties: {
-    kind: { type: 'string', enum: ['site_note', 'learned_tool', 'bug_report'] },
+    kind: { type: 'string', enum: ['site_note', 'recipe', 'bug_report'] },
     what: { type: 'string' },
     change: { type: 'string' },
     coreGap: { type: 'boolean' },
-    tool: { type: 'string' },
+    recipe: { type: 'string' },
     success: { type: 'string' },
   },
   required: ['kind', 'what', 'change', 'coreGap'],
   additionalProperties: false,
 };
 
-const FIX_KINDS: readonly FixKind[] = ['site_note', 'learned_tool', 'bug_report'];
+const FIX_KINDS: readonly FixKind[] = ['site_note', 'recipe', 'bug_report'];
 /** Error classes of a browser step that failed in our code, whatever the page was. */
 const CORE_ERRORS: ReadonlySet<string> = new Set(['js_error', 'disconnected', 'internal']);
 /** Silence after which a fixer counts as stuck. Any event from its session starts the wait again, so this is no limit on how long it works. */
@@ -126,8 +126,8 @@ function decisionOf(result: SessionResult): Diagnosis & { coreGap: boolean } {
   if (!isObject(raw) || !FIX_KINDS.includes(raw.kind as FixKind) || typeof raw.what !== 'string' || !raw.what.trim() || typeof raw.change !== 'string' || !raw.change.trim()) {
     throw new FixerFailed('bad_answer', `The fixer's answer is not a diagnosis: ${result.answer.slice(0, 200)}`);
   }
-  const tool = raw.kind === 'learned_tool' && typeof raw.tool === 'string' && raw.tool.trim() && typeof raw.success === 'string' && raw.success.trim() ? { name: raw.tool.trim(), success: raw.success.trim() } : undefined;
-  return { kind: raw.kind as FixKind, what: raw.what.trim(), change: raw.change.trim(), coreGap: raw.coreGap === true, ...(tool ? { tool } : {}) };
+  const recipe = raw.kind === 'recipe' && typeof raw.recipe === 'string' && raw.recipe.trim() && typeof raw.success === 'string' && raw.success.trim() ? { name: raw.recipe.trim(), success: raw.success.trim() } : undefined;
+  return { kind: raw.kind as FixKind, what: raw.what.trim(), change: raw.change.trim(), coreGap: raw.coreGap === true, ...(recipe ? { recipe } : {}) };
 }
 
 export function createFixer(deps: { agent: Agent; traces: TraceSource; stuckMs?: number }): Fixer {
@@ -165,13 +165,13 @@ export function createFixer(deps: { agent: Agent; traces: TraceSource; stuckMs?:
     try {
       const decision = decisionOf(await Promise.race([session.result(), stuck]));
       const core = evidence.coreFailures.map((span) => `${span.kind} ${lineOf(span)}`);
-      if (decision.kind !== 'learned_tool' || (!decision.coreGap && core.length === 0)) {
-        return { kind: decision.kind, what: decision.what, change: decision.change, ...(decision.tool ? { tool: decision.tool } : {}) };
+      if (decision.kind !== 'recipe' || (!decision.coreGap && core.length === 0)) {
+        return { kind: decision.kind, what: decision.what, change: decision.change, ...(decision.recipe ? { recipe: decision.recipe } : {}) };
       }
       return {
         kind: 'bug_report',
         what: decision.what,
-        change: `Fix the core before any tool is learned for this${core.length > 0 ? `. It failed in this run: ${core.join('; ')}` : ''}. The tool the fixer had in mind: ${decision.change}`,
+        change: `Fix the core before any recipe is saved for this${core.length > 0 ? `. It failed in this run: ${core.join('; ')}` : ''}. The recipe the fixer had in mind: ${decision.change}`,
       };
     } finally {
       over = true;

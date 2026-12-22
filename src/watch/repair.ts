@@ -1,27 +1,24 @@
 // From a flag to a fix, once the flagged task has ended. The fixer reads the run and decides; a site
-// note goes into the library, a learned tool is made from the run's steps, tested three times and
+// note goes into the library, a recipe is made from the run's steps, tested three times and
 // published, and a bug report is kept for the owner. Each repair is its own trace, so the Trace
-// screen shows the fixer's reasoning and the tool test beside the task that was flagged.
+// screen shows the fixer's reasoning and the recipe test beside the task that was flagged.
 import { randomUUID } from 'node:crypto';
 import type { BrowserProvider, Fix, FixId, Flag, TaskId } from '../contracts.ts';
 import type { Telemetry } from '../monitor/Telemetry.ts';
 import type { Fixer } from './fixer.ts';
 import { openLog } from './jsonl.ts';
-import type { LearnedTools } from './learned.ts';
-import type { FileToolLibrary } from './library.ts';
+import type { FileRecipeLibrary } from '../recipes/library.ts';
+import { admit } from '../recipes/test.ts';
 import type { WatchMonitor } from './monitor.ts';
-import { admit, type ToolSmith } from './toolSmith.ts';
+import type { ToolSmith } from './toolSmith.ts';
 import { agentsOf } from './traces.ts';
 
 export type RepairDeps = {
   monitor: WatchMonitor;
   fixer: Fixer;
   smith: ToolSmith;
-  library: FileToolLibrary;
-  learned: LearnedTools;
-  /** False: a learned_tool fix is not built, because building one runs model-written code here. */
-  learnTools?: boolean;
-  /** Where a new tool is tested: a fresh browser per run. */
+  library: FileRecipeLibrary;
+  /** Where a new recipe is tested: a fresh browser per run. */
   browser: BrowserProvider;
   telemetry: Telemetry;
   /** Every fix and each change of its status; in memory without one. */
@@ -65,22 +62,19 @@ export function createRepair(deps: RepairDeps): Repair {
       return settle('accepted', 'fixed', `Site note for ${flag.site}: ${fix.change}`);
     }
 
-    if (deps.learnTools === false) return settle('rejected', 'open', `Fix ${fix.id} asks for a learned tool, and learned tools are off until recipes replace them.`);
-    // A learned tool, from the steps of the agent the flag points at.
+    // A recipe, from the steps of the agent the flag points at.
     const owner = evidence.run && agentsOf(evidence.run).find((agent) => agent.steps.some((step) => flag.evidence.includes(step.spanId)));
-    if (!evidence.run || !owner || !diagnosis.tool) return settle('rejected', 'open', `Fix ${fix.id}: no agent run or tool name to learn a tool from.`);
-    const draft = await deps.smith.fromWorkingRun(evidence.run, { success: diagnosis.tool.success, name: diagnosis.tool.name, description: fix.change, agent: owner.task.agent, fix: fix.id });
+    if (!evidence.run || !owner || !diagnosis.recipe) return settle('rejected', 'open', `Fix ${fix.id}: no agent run or recipe name to make a recipe from.`);
+    const draft = await deps.smith.fromWorkingRun(evidence.run, { success: diagnosis.recipe.success, name: diagnosis.recipe.name, description: fix.change, problem: fix.what, agent: owner.task.agent, fix: fix.id });
     fix = save({ ...fix, status: 'testing' });
-    const admission = await telemetry.span({ kind: 'tool', name: 'tool_test', site: flag.site, attrs: { tool: draft.name, success: diagnosis.tool.success } }, async (span) => {
+    const admission = await telemetry.span({ kind: 'tool', name: 'recipe_test', site: flag.site, attrs: { recipe: draft.name, success: diagnosis.recipe.success, steps: draft.steps.length } }, async (span) => {
       const result = await admit(draft, { library, browser: deps.browser });
-      span.set({ version: result.version.id, verdict: result.verdict, runs: result.runs.map((run) => `${run.n}: ${run.detail}`) });
+      span.set({ version: result.recipe.id, verdict: result.verdict, runs: result.runs.map((run) => `${run.n}: ${run.detail}`) });
       if (result.verdict === 'fail') span.status('error', result.runs.find((run) => !run.passed)?.detail ?? 'failed');
       return result;
     });
-    if (admission.verdict === 'fail') return settle('rejected', 'open', `Tool ${admission.version.id} failed its test: ${admission.runs.map((run) => run.detail).join('; ')}`);
-    const unloaded = await deps.learned.refresh();
-    for (const line of unloaded) log(`Learned tool not loaded: ${line}`);
-    return settle('accepted', 'fixed', `Tool ${admission.version.id} passed 3 of 3 and is on for ${flag.site}.`);
+    if (admission.verdict === 'fail') return settle('rejected', 'open', `Recipe ${admission.recipe.id} failed its test: ${admission.runs.map((run) => run.detail).join('; ')}`);
+    return settle('accepted', 'fixed', `Recipe ${admission.recipe.id} passed 3 of 3 and is on for ${flag.site}.`);
   }
 
   return {

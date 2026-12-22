@@ -7,7 +7,7 @@ import { BrowsyAgent, type AgentDeps } from './agent.ts';
 import type { BrowsySession } from './session.ts';
 
 export type CrewOptions = {
-  /** The tools of each level: coreRegistry({ filesDir }), with any learned tools added. */
+  /** The tools of each level: the core tools, and use_recipe for a worker on a site with recipes. */
   tools: ToolRegistry;
   /** The model every agent of the request runs on. */
   model: Model;
@@ -68,8 +68,8 @@ const SITE = /\bhttps?:\/\/[^\s"'<>)]+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi;
 export const sitesIn = (text: string): string[] => [...new Set([...text.matchAll(SITE)].map((m) => hostOf(m[0])))];
 
 /**
- * A worker whose tools are chosen when it starts: the core worker tools and the learned tools of
- * each site its task names, with the site notes for them. A task that names no site gets the core tools.
+ * A worker whose tools are chosen when it starts: the core worker tools and use_recipe for the
+ * recipes of each site its task names, with the site notes for them. A task that names no site gets the core tools.
  */
 class SiteWorker extends BrowsyAgent {
   private readonly registry: ToolRegistry;
@@ -86,11 +86,10 @@ class SiteWorker extends BrowsyAgent {
   override start(input: string, opts: StartOptions = {}): BrowsySession {
     const sites = sitesIn(input);
     if (sites.length === 0) return super.start(input, opts);
-    const tools = new Map<string, Tool>();
-    for (const site of sites) for (const tool of this.registry.forLevel('worker', site)) tools.set(tool.name, tool);
+    const tools = this.registry.forLevel('worker', sites);
     const notes = sites.flatMap((site) => this.siteNotes(site).map((note) => `On ${site}: ${note}`));
     const instructions = notes.length > 0 ? `${this.spec.instructions}\nWhat earlier agents learned about this site:\n${notes.join('\n')}` : this.spec.instructions;
-    return new BrowsyAgent({ ...this.spec, instructions, tools: [...tools.values()] }, this.deps).start(input, opts);
+    return new BrowsyAgent({ ...this.spec, instructions, tools }, this.deps).start(input, opts);
   }
 }
 

@@ -9,7 +9,7 @@ updated: 2026-12-21T22:30:00Z
 
 now:
   task: Part 1, recipes in place of coded learned tools
-  step: learned tools switched off in the service; recipe shapes written in src/contracts.ts, waiting for the owner's review
+  step: switch-over done and green (learn test passes with a recipe; no-execution test added); next the Cleartrip case, cost to quote first
   started: 2026-12-22
 
 next:
@@ -19,6 +19,9 @@ next:
   - Owner to decide: open a PR from browsy-build into main
 
 done:
+  - when: 2026-12-22
+    what: Part 1 recipes. Shapes in contracts.ts; replayer, safety check, parser, library, recipe test, use_recipe; fixer kinds site_note/recipe/bug_report; ToolSmith writes steps; loadTool, ToolTest, ToolLibrary, learned.ts deleted; learned tools back on as recipes
+    proof: test/learn.test.ts passes through the service with a recipe (4 steps, dead clicks left out); test/noExecution.test.ts (static ban checked by planting each pattern; sentinel recipe through every path); npm test 394/394, typecheck clean
   - when: 2026-12-21
     what: Panel and monitor reachable over the tailnet via tailscale serve on 8443 with BROWSY_PANEL_HOSTS
     proof: test/panel.test.ts 9/9; curl through https://<tailnet name>:8443/monitor/api/traces gave 200, a foreign Host 403
@@ -101,6 +104,11 @@ blocked:
     needs: a key from the user's paid smol account
 
 decisions:
+  - (2026-12-22) Owner's shape changes: choose takes the first listed option holding the value (click stays strict); recipes are one site only (library refuses everywhere and kind); go_to stays on the site (safety check plus the fence); no-execution test also bans node:vm, child_process from text, worker threads
+  - (2026-12-22) ToolSmith adds wait_for after each page-changing step; wait_for after an acting step needs the page to change. It drops steps with effect none, and an earlier click repeated later by a click that navigated (Search before the form was ready)
+  - (2026-12-22) Success text at replay swaps each test input value for the given one; no template syntax in recipes
+  - (2026-12-22) Recipes live in data/watch/recipes.jsonl; the old data/watch/library.jsonl (two code tools) is no longer read
+  - (2026-12-22) The tool job writes out/recipe.json; the bundle carries the replayer's import closure so the harness replays as Browsy does
   - (2026-12-22) Owner: recipes, not coded tools; nothing a model wrote is imported or run in the service; model code runs only in the page (5 lines) or on a smol machine. Boards: 3yByEJ4teSurDG2ttizzaK, FeGd2fyrvJv2dKTmUskjgs
   - (2026-12-22) Until recipes land, the service loads no learned tool and builds none (loadTool imports model code; the owner showed safetyCheck does not stop it)
   - (2026-12-21) The panel answers loopback plus BROWSY_PANEL_HOSTS (e.g. the Tailscale name); reach it with tailscale serve, tailnet only, never Funnel
