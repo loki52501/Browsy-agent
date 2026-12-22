@@ -5,6 +5,7 @@ import { CatsStrip } from "../components/CatsStrip.tsx";
 import { DataTable, type Column } from "../components/DataTable.tsx";
 import { Chip, Loaded, PageHead, Seg, Sheet, Status, Tag } from "../components/ui.tsx";
 import { ms, num, pct, usd, when } from "../lib/format.ts";
+import { useLiveReload } from "../lib/live.ts";
 import { useLoad } from "../lib/load.ts";
 import { rangeKey, RANGES, toRange } from "../lib/range.ts";
 import { href, Link, setParams, useLocation } from "../lib/router.tsx";
@@ -79,6 +80,9 @@ export function Traces() {
   const query = queryFrom(loc.params);
   const key = JSON.stringify(query);
   const load = useLoad(() => api.traces({ ...query, limit: 50 }), [key]);
+  // Live: a request shows the moment it starts. Faster while one runs; the poll also serves a viewer with no feed.
+  const running = load.data?.items.some((t) => t.status === "running") ?? false;
+  useLiveReload(load.reload, { pollMs: running ? 2000 : 5000 });
   const [more, setMore] = useState<{ items: TraceSummary[]; cursor: string | null } | null>(null);
   useEffect(() => setMore(null), [key]);
   const [search, setSearch] = useState(query.q ?? "");

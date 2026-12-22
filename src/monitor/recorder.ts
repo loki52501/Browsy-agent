@@ -29,6 +29,8 @@ const BLOB_REFRESH_MS = 3600_000;
 
 export class Recorder {
   private queue: PendingSpan[] = [];
+  /** Start records waiting for the next write. */
+  private opened: SpanRecord[] = [];
   private payloadBytes = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private inflight: Promise<void> | null = null;
@@ -70,6 +72,16 @@ export class Recorder {
     }
   }
 
+  /** A span has started: its start record is written with the next batch, so readers see it while it runs. */
+  pushOpened(span: SpanRecord): void {
+    try {
+      this.opened.push(span);
+      this.schedule(this.flushMs);
+    } catch {
+      // Monitoring never fails the task.
+    }
+  }
+
   /** Writes everything queued now (and waits for a write already running). */
   async flush(): Promise<void> {
     if (this.timer) {
@@ -77,7 +89,7 @@ export class Recorder {
       this.timer = null;
     }
     while (this.inflight) await this.inflight;
-    while (this.queue.length > 0) {
+    while (this.queue.length > 0 || this.opened.length > 0) {
       this.inflight = this.writeOne();
       await this.inflight;
       this.inflight = null;
@@ -108,7 +120,7 @@ export class Recorder {
       this.timer = null;
       this.inflight = this.writeOne().finally(() => {
         this.inflight = null;
-        if (this.queue.length > 0) this.schedule(this.queue.length >= this.batchSpans ? 0 : this.flushMs);
+        if (this.queue.length > 0 || this.opened.length > 0) this.schedule(this.queue.length >= this.batchSpans ? 0 : this.flushMs);
       });
     }, delayMs);
     this.timer.unref?.();
@@ -136,10 +148,13 @@ export class Recorder {
 
   private async writeOne(): Promise<void> {
     const items = this.queue.splice(0, this.batchSpans);
+    const opened = this.opened.splice(0);
     for (const item of items) if (item.payload) this.payloadBytes -= item.payload.approxBytes;
     let batch: WriteTelemetryInput;
     try {
-      batch = this.toBatch(items);
+      // Span records are scrubbed as payloads are: a name, an error or an attribute can carry a link or a key too.
+      const batched = this.toBatch(items);
+      batch = { ...batched, spans: batched.spans.map(scrubSpan), ...(opened.length > 0 ? { opened: opened.map(scrubSpan) } : {}) };
     } catch {
       this.countDropped(items.length);
       return;
@@ -198,3 +213,5 @@ export class Recorder {
     return id;
   }
 }
+
+const scrubSpan = (span: SpanRecord): SpanRecord => scrub(span).value as SpanRecord;

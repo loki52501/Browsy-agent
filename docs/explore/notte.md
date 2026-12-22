@@ -211,6 +211,8 @@ The LLM cost of the one act and one check: $0.0004 (the `llm_usage_cost` delta).
 - `DELETE .../shares/{share_id}` returns 204 and sets `revoked_at`.
 - `GET /session-shares/view` with the API key returns 404. It wants the share token.
 
+**What a share opens (measured 2026-12-22, `explore/notte/11-share-view.ts`).** With the share token as the bearer, `GET /session-shares/view` returns 200 `{session_id, status:"active", closed_at, expires_at, capability:"view"}`: the session's state, no stream or viewer address. As `?token=` or `?share_token=` it is 422 (the authorization header is required). `console.notte.cc/share/<token>`, `/s/<token>` and `/static/viewer?share=<token>` each answered 429 (the Vercel bot checkpoint). So no view-only viewer that a page can embed was found; only the interactive `viewer_url` streams the browser.
+
 The share token is the only view-only credential observed. Incident: one share token reached a probe file and this run's transcript before the masker covered `token` fields. The file was scrubbed and the share was revoked 47 s after creation. Its session is stopped.
 
 ## 5. Profiles

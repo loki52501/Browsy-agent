@@ -233,11 +233,11 @@ test('the shell learns which trace is running now and can open it, and that none
   assert.equal(await running(), null);
   await monitor.telemetry.trace({ traceId: 'live-run', name: 'Three films' }, async () => {
     assert.equal(await running(), 'live-run');
-    // The link the shell shows opens: the trace so far, marked as still running.
+    // The link the shell shows opens: the trace so far, marked as still running, its root included while it runs.
     await monitor.telemetry.span({ kind: 'turn', name: 'turn 1' }, async () => undefined);
     await monitor.flush();
     const trace = parseTraceDetail(await (await fetch(`${server.url}/monitor/api/traces/live-run`)).json());
-    assert.deepEqual([trace.live, trace.spans.map((s) => s.name)], [true, ['turn 1']]);
+    assert.deepEqual([trace.live, trace.spans.map((s) => [s.name, s.attrs.open === true])], [true, [['Three films', true], ['turn 1', false]]]);
   });
   assert.equal(await running(), null);
 });

@@ -11,6 +11,14 @@ const API_KEY = /\bsk-[A-Za-z0-9][A-Za-z0-9_-]{8,}/g;
 const BEARER = /\b(Bearer)\s+[A-Za-z0-9._~+/=-]{6,}/gi;
 /** A Telegram bot token: the bot's id, a colon, and 35 characters. In a URL it follows "bot", so no word boundary. */
 const BOT_TOKEN = /(?<!\d)\d{6,12}:[A-Za-z0-9_-]{30,}/g;
+/** Notte links (the interactive viewer, CDP and debug addresses) give control of the browser; a share token gives a view. */
+const NOTTE_LINK = /\b(?:https?|wss?):\/\/[^\s"'<>]*notte\.cc[^\s"'<>]*/gi;
+const SHARE_TOKEN = /\bnshare_[A-Za-z0-9_-]{6,}/g;
+/** Keys of other services: smol's smk_ keys, and the signature of a presigned address (a replay video's mp4_url). */
+const OTHER_KEY = /\bsmk_[A-Za-z0-9_-]{8,}/g;
+const SIGNED_URL = /\bhttps?:\/\/[^\s"'<>]*[?&](?:X-Amz-Signature|X-Amz-Credential|Signature|sig|token)=[^\s"'<>]*/gi;
+/** A field whose name says it holds a secret keeps no string value. */
+const SECRET_FIELD = /(?:^|[_-])(?:password|passwd|secret|token|apikey|api_key|authorization|cookie|jwt)$/i;
 
 function base64Bytes(b64: string): number {
   const pad = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
@@ -23,6 +31,10 @@ export function scrubString(text: string): string {
   if (out.includes('sk-')) out = out.replace(API_KEY, 'sk-…');
   if (/bearer/i.test(out)) out = out.replace(BEARER, '$1 …');
   if (out.includes(':')) out = out.replace(BOT_TOKEN, '…');
+  if (/notte\.cc/i.test(out)) out = out.replace(NOTTE_LINK, '[notte link]');
+  if (out.includes('nshare_')) out = out.replace(SHARE_TOKEN, '[share token]');
+  if (out.includes('smk_')) out = out.replace(OTHER_KEY, 'smk_…');
+  if (out.includes('=')) out = out.replace(SIGNED_URL, '[signed link]');
   return out;
 }
 
@@ -53,6 +65,10 @@ export function scrub(value: unknown): { value: unknown; approxBytes: number } {
     }
     const out: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(obj)) {
+      if (typeof item === 'string' && item !== '' && SECRET_FIELD.test(key)) {
+        out[key] = '[redacted]';
+        continue;
+      }
       if (key === 'screenshotBase64' && typeof item === 'string') {
         out[key] = { type: 'image', bytes: base64Bytes(item) };
         continue;

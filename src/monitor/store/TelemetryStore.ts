@@ -10,6 +10,8 @@ export interface WriteTelemetryInput {
   payloads: Array<SpanPayload & { createdAt?: number }>;
   /** Added to the point of the same name and minute. */
   metrics: MetricPoint[];
+  /** Spans that have just started, as start records: listed by openSpans until their finished record comes. */
+  opened?: SpanRecord[];
 }
 
 /** Trace summaries started in [from, to), newest first, a page at a time. */
@@ -55,6 +57,8 @@ export interface TelemetryStore {
   /** Idempotent: a span already stored is left as it is; a payload written again is touched (a shared blob stays alive). */
   write(input: WriteTelemetryInput): Promise<void>;
   listSpans(traceId: string): Promise<SpanRecord[]>;
+  /** Spans started and not yet ended (of one trace, or all), as their start records. A run is visible while it runs. */
+  openSpans(traceId?: string): Promise<SpanRecord[]>;
   querySpans(query: SpanQuery): Promise<SpanRecord[]>;
   stats(): Promise<TelemetryStats>;
   getSpan(spanId: string): Promise<SpanRecord | null>;

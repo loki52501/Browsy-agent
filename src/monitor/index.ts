@@ -151,6 +151,13 @@ export async function createMonitor(opts: MonitorOptions): Promise<Monitor> {
   const storeName = opts.store ? 'custom' : databaseUrl ? 'postgres' : 'file';
   // Postgres only when asked for, so its optional driver is loaded only then.
   const store = opts.store ?? (databaseUrl ? await (await import('./store/pg.ts')).createPgTelemetry(databaseUrl) : createFileTelemetry(join(opts.dataDir, 'monitor')));
+  // Spans a process that died left open never end; they are closed now as cancelled, so they do not show as running.
+  const stale = await store.openSpans().catch(() => []);
+  if (stale.length > 0) {
+    await store
+      .write({ spans: stale.map((s) => ({ ...s, status: 'cancelled' as const, error: 'The process stopped before this ended.' })), payloads: [], metrics: [] })
+      .catch(() => undefined);
+  }
   const codeVersion = opts.codeVersion ?? readCodeVersion(process.cwd());
   const metrics = new MetricBuffer();
   const hub = new LiveHub();
@@ -190,7 +197,10 @@ export async function createMonitor(opts: MonitorOptions): Promise<Monitor> {
         }
       }
     },
-    onStart: (span) => hub.spanStarted(span),
+    onStart: (span) => {
+      hub.spanStarted(span);
+      recorder.pushOpened({ ...span, attrs: { ...span.attrs }, status: 'unknown', durationMs: 0, selfMs: 0 });
+    },
     onRootEnd: (traceId) => summarizer.rootEnded(traceId),
   });
   const stopSampler = startSampler(metrics, [

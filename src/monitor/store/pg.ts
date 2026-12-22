@@ -149,8 +149,13 @@ export async function createPgTelemetry(connectionString: string): Promise<Telem
 }
 
 export function pgTelemetry(query: Query, end: () => Promise<void> = async () => undefined): TelemetryStore {
+  // Start records live in this process only: they matter while a run runs, and only its own process writes it.
+  const open = new Map<string, SpanRecord>();
   return {
+    openSpans: async (traceId) => [...open.values()].filter((s) => traceId === undefined || s.traceId === traceId).sort((a, b) => a.startedAt - b.startedAt),
     write: async (input) => {
+      for (const span of input.opened ?? []) open.set(span.spanId, span);
+      for (const span of input.spans) open.delete(span.spanId);
       for (const batch of chunks(input.spans)) {
         await query(
           `INSERT INTO trace_spans (${SPAN_COLUMNS}) VALUES ${placeholders(batch.length, 23, { 21: '::jsonb' })}

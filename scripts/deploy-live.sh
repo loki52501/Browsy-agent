@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Puts a pushed commit live: stops the Browsy service, checks the commit out in the live checkout,
+# Puts a pushed commit live: stops the Browsy service, checks the commit out in the live checkout, builds
+# CATScan's screens,
 # records the commit it replaces, starts the service again, and prints how to roll back.
 # It refuses a commit that is not on origin, and a live checkout with changes of its own.
 #
@@ -31,6 +32,14 @@ fi
 # Stopping lets running tasks stop, browsers and machines close and the recorder flush (TimeoutStopSec in the unit).
 sudo systemctl stop "$UNIT"
 git checkout --quiet --detach "$commit"
+# CATScan's screens are a build output git does not keep: build them for this commit.
+(cd web && npm ci --silent --no-audit --no-fund && npm run --silent build) || {
+  echo "The screens did not build; going back to $previous." >&2
+  git checkout --quiet --detach "$previous"
+  (cd web && npm ci --silent --no-audit --no-fund && npm run --silent build) || true
+  sudo systemctl start "$UNIT"
+  exit 1
+}
 printf '%s %s replaced %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$commit" "$previous" >> "$LIVE/deploys.log"
 sudo systemctl start "$UNIT"
 sleep 3

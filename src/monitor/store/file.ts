@@ -10,7 +10,8 @@ import { createMemoryTelemetry, type PayloadShelf, type StoredPayload } from './
 import type { TelemetryStore } from './TelemetryStore.ts';
 
 type IndexEntry = { id: string; at: number; len: number; c: number; bytes: number };
-type LogLine = { s: SpanRecord } | { m: MetricPoint } | { u: TraceSummary } | { p: IndexEntry };
+/** `o`: a span's start record, so a reader of the file sees a run while it runs. */
+type LogLine = { s: SpanRecord } | { o: SpanRecord } | { m: MetricPoint } | { u: TraceSummary } | { p: IndexEntry };
 
 const lineOf = (entry: LogLine): string => JSON.stringify(entry) + '\n';
 
@@ -106,6 +107,7 @@ export function createFileTelemetry(dir: string): TelemetryStore {
   const memory = createMemoryTelemetry(shelf);
   for (const line of readLines(logPath)) {
     if ('s' in line) memory.writeSpans([line.s]);
+    else if ('o' in line) memory.writeOpened([line.o]);
     else if ('m' in line) memory.addMetrics([line.m]);
     else if ('u' in line) memory.setSummary(line.u);
     else if ('p' in line) index.set(line.p.id, line.p);
@@ -131,8 +133,9 @@ export function createFileTelemetry(dir: string): TelemetryStore {
         closeSync(source);
       }
       await writeFile(tmpPayloads, Buffer.concat(chunks));
-      const { spans, summaries, metrics } = memory.dump();
+      const { spans, summaries, metrics, open } = memory.dump();
       const log = [
+        ...open.map((o) => lineOf({ o })),
         ...spans.map((s) => lineOf({ s })),
         ...metrics.map((m) => lineOf({ m })),
         ...summaries.map((u) => lineOf({ u })),
@@ -147,10 +150,12 @@ export function createFileTelemetry(dir: string): TelemetryStore {
   return {
     ...memory,
     async write(input) {
+      const opened = input.opened ?? [];
+      memory.writeOpened(opened);
       const added = memory.writeSpans(input.spans);
       memory.addMetrics(input.metrics);
       await shelf.put(input.payloads.map((p) => ({ ...p, createdAt: p.createdAt ?? Date.now() })));
-      const lines = [...added.map((s) => lineOf({ s })), ...input.metrics.map((m) => lineOf({ m }))];
+      const lines = [...opened.map((o) => lineOf({ o })), ...added.map((s) => lineOf({ s })), ...input.metrics.map((m) => lineOf({ m }))];
       if (lines.length > 0) await serial(() => appendFile(logPath, lines.join('')));
     },
     async upsertSummary(summary) {
@@ -171,5 +176,43 @@ export function createFileTelemetry(dir: string): TelemetryStore {
     async close() {
       await chain;
     },
+  };
+}
+
+/**
+ * A store over a folder another process writes, for a viewer: re-read from the files whenever they
+ * have changed, at most once a second, so a run shows while it runs and as it grows. Only reads.
+ */
+export function followFileTelemetry(dir: string, opts: { everyMs?: number } = {}): TelemetryStore {
+  const logPath = join(dir, 'telemetry.jsonl');
+  const everyMs = opts.everyMs ?? 1000;
+  let current = createFileTelemetry(dir);
+  let seen = existsSync(logPath) ? statSync(logPath) : null;
+  let lookedAt = Date.now();
+  const fresh = (): TelemetryStore => {
+    if (Date.now() - lookedAt < everyMs) return current;
+    lookedAt = Date.now();
+    const now = existsSync(logPath) ? statSync(logPath) : null;
+    if (now && (!seen || now.size !== seen.size || now.mtimeMs !== seen.mtimeMs)) {
+      seen = now;
+      current = createFileTelemetry(dir);
+    }
+    return current;
+  };
+  const read = <K extends keyof TelemetryStore>(key: K) => ((...args: unknown[]) => (fresh()[key] as (...a: unknown[]) => unknown)(...args)) as TelemetryStore[K];
+  return {
+    write: async () => undefined,
+    upsertSummary: async () => undefined,
+    deleteBefore: async () => ({ spans: 0, payloads: 0, metrics: 0 }),
+    close: async () => undefined,
+    listSpans: read('listSpans'),
+    openSpans: read('openSpans'),
+    querySpans: read('querySpans'),
+    stats: read('stats'),
+    getSpan: read('getSpan'),
+    getPayload: read('getPayload'),
+    getSummary: read('getSummary'),
+    listSummaries: read('listSummaries'),
+    listMetrics: read('listMetrics'),
   };
 }

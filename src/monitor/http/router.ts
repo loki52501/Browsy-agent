@@ -164,6 +164,26 @@ export function createMonitorApi(deps: MonitorApiDeps): MonitorApi {
     return agg.overview({ range, summaries, spans, live: { activeTraceId: hub.activeTraceId() } });
   });
 
+  /** A trace's spans: those finished, and those still running as their start records, timed to now. */
+  const spansOf = async (traceId: string): Promise<SpanRecord[]> => {
+    const [done, open] = await Promise.all([store.listSpans(traceId), store.openSpans(traceId)]);
+    const finished = new Set(done.map((s) => s.spanId));
+    const t = now();
+    const running = open.filter((s) => !finished.has(s.spanId)).map((s) => ({ ...s, durationMs: Math.max(0, t - s.startedAt), attrs: { ...s.attrs, open: true } }));
+    return [...done, ...running];
+  };
+  /** Requests running now, newest first: their root has started and not ended, so there is no summary yet. */
+  const runningIn = async (range: Range): Promise<TraceSummary[]> => {
+    const roots = (await store.openSpans()).filter((s) => s.kind === 'task' && s.parentSpanId === null && s.startedAt >= range.from && s.startedAt < range.to);
+    const out: TraceSummary[] = [];
+    for (const root of roots.sort((a, b) => b.startedAt - a.startedAt)) {
+      if (await store.getSummary(root.traceId)) continue;
+      const spans = await spansOf(root.traceId);
+      out.push({ ...summarize({ traceId: root.traceId, spans, task: deps.taskOf?.(root.traceId) ?? null, now: now() }), status: 'running', endedAt: null });
+    }
+    return out;
+  };
+
   get('/traces', async (q): Promise<TracesResponse> => {
     const range = rangeOf(q);
     const query = traceQueryOf(q);
@@ -172,7 +192,10 @@ export function createMonitorApi(deps: MonitorApiDeps): MonitorApi {
     const cursor = str(q, 'cursor');
     if (storeAnswers(query)) {
       const page = await store.listSummaries({ ...range, ...query.summary, limit, cursor: cursor ?? null });
-      return groupBy ? { ...page, groups: agg.traceGroups(await summariesIn(range, query.summary), groupBy) } : page;
+      // The first page also shows what runs now, before anything else.
+      const running = cursor || query.summary.status ? [] : (await runningIn(range)).filter((r) => !page.items.some((s) => s.traceId === r.traceId));
+      const shown = running.length > 0 ? { ...page, items: [...running, ...page.items] } : page;
+      return groupBy ? { ...shown, groups: agg.traceGroups(await summariesIn(range, query.summary), groupBy) } : shown;
     }
     const matching = await tracesMatching(range, query);
     const page = agg.pageTraces(matching, query.sort, query.order, cursorOf(cursor), limit);
@@ -180,14 +203,15 @@ export function createMonitorApi(deps: MonitorApiDeps): MonitorApi {
   });
 
   get('/traces/:id', async (_q, [traceId = '']): Promise<TraceDetailResponse> => {
-    const spans = reattachOrphans(await store.listSpans(traceId)).sort((a, b) => a.startedAt - b.startedAt);
+    const spans = reattachOrphans(await spansOf(traceId)).sort((a, b) => a.startedAt - b.startedAt);
     if (spans.length === 0) throw new NotFound('no such trace');
-    const summary = (await store.getSummary(traceId)) ?? summarize({ traceId, spans, task: deps.taskOf?.(traceId) ?? null, now: now() });
-    return { summary, spans, live: hub.isOpen(traceId) };
+    const rootOpen = spans.some((s) => s.parentSpanId === null && s.attrs.open === true);
+    const summary = (await store.getSummary(traceId)) ?? { ...summarize({ traceId, spans, task: deps.taskOf?.(traceId) ?? null, now: now() }), ...(rootOpen ? { status: 'running', endedAt: null } : {}) };
+    return { summary, spans, live: hub.isOpen(traceId) || rootOpen };
   });
 
   get('/spans/:id', async (_q, [spanId = '']): Promise<SpanDetailResponse> => {
-    const span = await store.getSpan(spanId);
+    const span = (await store.getSpan(spanId)) ?? (await store.openSpans()).find((s) => s.spanId === spanId) ?? null;
     if (!span) throw new NotFound('no such span');
     return { span, payload: span.hasPayload ? await withBlobs(await store.getPayload(span.spanId)) : null };
   });

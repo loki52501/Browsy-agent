@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { api } from "../api/http.ts";
 import { agentRoleOf, anomalyOf, promptOf, type Anomaly } from "../api/parse.ts";
 import type { SpanDetailResponse, SpanRecord, TraceDetailResponse } from "../api/types.ts";
@@ -8,6 +8,7 @@ import { ErrorState, ExportMenu, Loaded, Loading, Metrics, Sheet, Status, Tabs, 
 import { agentRows } from "../lib/agents.ts";
 import { LAYERS, ROLES } from "../lib/domain.ts";
 import { bytes, ms, num, pct, shortId, tokens, usd, when } from "../lib/format.ts";
+import { useLiveReload } from "../lib/live.ts";
 import { useLoad } from "../lib/load.ts";
 import { href, Link, setParams, useLocation } from "../lib/router.tsx";
 
@@ -74,11 +75,8 @@ export function TracePage({ id }: { id: string }) {
   const loc = useLocation();
   const selected = loc.params.get("span");
   const load = useLoad(() => api.trace(id), [id]);
-  useEffect(() => {
-    if (!load.data?.live) return;
-    const t = setInterval(load.reload, 5000);
-    return () => clearInterval(t);
-  }, [load.data?.live, load.reload]);
+  // Live: each span as it starts and ends, with no refresh; the poll serves a viewer with no feed.
+  useLiveReload(load.reload, { traceId: id, pollMs: load.data?.live ? 2000 : null });
   return (
     <>
       <Link className="crumb" to={href("/monitor/traces")}>

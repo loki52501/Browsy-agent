@@ -11,14 +11,15 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createMonitorApi } from '../../src/monitor/http/router.ts';
 import { LiveHub } from '../../src/monitor/liveHub.ts';
-import { createFileTelemetry } from '../../src/monitor/store/file.ts';
+import { followFileTelemetry } from '../../src/monitor/store/file.ts';
 import { startPanel } from '../../src/panel/server.ts';
 import { openStore } from '../../src/store.ts';
 
 export async function servePanel(opts: { dataDir: string; port?: number; screens?: string }): Promise<{ url: string; close(): Promise<void> }> {
   const dir = join(opts.dataDir, 'monitor');
   if (!existsSync(join(dir, 'telemetry.jsonl'))) throw new Error(`No recorded spans in ${opts.dataDir}: it has no monitor/telemetry.jsonl.`);
-  const telemetry = createFileTelemetry(dir);
+  // Follows the folder as another process writes it: a run shows while it runs.
+  const telemetry = followFileTelemetry(dir);
   const none = { endpoint: 'none', model: 'none' };
   const panel = await startPanel({
     store: openStore({ defaults: { lead: none, judge: none } }),

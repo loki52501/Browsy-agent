@@ -13,9 +13,11 @@ const byStart = (a: SpanRecord, b: SpanRecord): number => a.startedAt - b.starte
 export interface MemoryTelemetry extends TelemetryStore {
   /** Spans written for the first time by this batch (a span already stored is skipped). */
   writeSpans(spans: SpanRecord[]): SpanRecord[];
+  /** Start records of spans not finished yet; a finished one is never opened again. */
+  writeOpened(spans: SpanRecord[]): void;
   addMetrics(points: MetricPoint[]): void;
   setSummary(summary: TraceSummary): void;
-  dump(): { spans: SpanRecord[]; summaries: TraceSummary[]; metrics: MetricPoint[] };
+  dump(): { spans: SpanRecord[]; summaries: TraceSummary[]; metrics: MetricPoint[]; open: SpanRecord[] };
 }
 
 /** `payloads` keeps payloads in memory; the file store passes its own on-disk index instead. */
@@ -24,10 +26,15 @@ export function createMemoryTelemetry(payloads: PayloadShelf = memoryShelf()): M
   const byTrace = new Map<string, SpanRecord[]>();
   const summaries = new Map<string, TraceSummary>();
   const metrics = new Map<string, MetricPoint>();
+  const open = new Map<string, SpanRecord>();
 
+  const writeOpened = (input: SpanRecord[]): void => {
+    for (const span of input) if (!spans.has(span.spanId)) open.set(span.spanId, copy(span));
+  };
   const writeSpans = (input: SpanRecord[]): SpanRecord[] => {
     const added: SpanRecord[] = [];
     for (const span of input) {
+      open.delete(span.spanId);
       if (spans.has(span.spanId)) continue;
       const stored = copy(span);
       spans.set(span.spanId, stored);
@@ -53,14 +60,19 @@ export function createMemoryTelemetry(payloads: PayloadShelf = memoryShelf()): M
 
   return {
     writeSpans,
+    writeOpened,
     addMetrics,
     setSummary,
-    dump: () => ({ spans: [...spans.values()], summaries: [...summaries.values()], metrics: [...metrics.values()] }),
+    dump: () => ({ spans: [...spans.values()], summaries: [...summaries.values()], metrics: [...metrics.values()], open: [...open.values()] }),
 
     async write(input: WriteTelemetryInput) {
+      writeOpened(input.opened ?? []);
       writeSpans(input.spans);
       await payloads.put(input.payloads.map((p) => ({ ...p, createdAt: p.createdAt ?? Date.now() })));
       addMetrics(input.metrics);
+    },
+    async openSpans(traceId) {
+      return copy([...open.values()].filter((s) => traceId === undefined || s.traceId === traceId).sort(byStart));
     },
     async listSpans(traceId) {
       return copy([...(byTrace.get(traceId) ?? [])].sort(byStart));
