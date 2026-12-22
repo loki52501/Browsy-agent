@@ -1,10 +1,12 @@
 // The worker's computer tools. save_page writes the page as it stands to a file on the request
-// owner's computer; run_script runs a script there and gives back its short JSON output. The model
-// reads that output, never the file. A script runs only on the computer (a smol machine with no keys
-// and no network), never in the service, and may be as long as it needs. When the computer cannot be
-// had now, both say so and the worker reads the page the ordinary way.
+// owner's computer; save_responses writes there the JSON the page itself fetched from its own site;
+// run_script runs a script there and gives back its short JSON output. The model reads that output,
+// never the file. A script runs only on the computer (a smol machine with no keys and no network),
+// never in the service, and may be as long as it needs. When the computer cannot be had now, each
+// says so and the worker reads the page the ordinary way.
 import type { ComputerScript, Tool, ToolContext, ToolResult } from '../contracts.ts';
-import type { PageResult } from '../browser/page.ts';
+import type { PageResult, SavedResponse } from '../browser/page.ts';
+import { scrubString } from '../monitor/scrub.ts';
 import { NOOP_TELEMETRY, type Telemetry } from '../monitor/Telemetry.ts';
 import { mismatch, num, obj, str } from './schema.ts';
 
@@ -30,6 +32,10 @@ const RUN_INPUTS = obj(
   },
   ['language', 'script'],
 );
+const RESPONSES_INPUTS = obj(
+  { match: str('Part of the addresses to save, such as "/napi/" or "/api/showtimes". Only responses from the page\'s own site are saved.') },
+  ['match'],
+);
 const LANGUAGES = ['python', 'node', 'sh'] as const;
 
 /** The span's place: the smol machine, and its owner's key. */
@@ -37,6 +43,14 @@ const whereOf = (machine: { id: string; owner: string } | undefined) => (machine
 /** The saved pages a script names, so CATScan can link it to the save_page that made each. */
 const filesNamed = (script: string): string[] => [...new Set([...script.matchAll(/pages\/[A-Za-z0-9_-]+\.html/g)].map((m) => m[0]))];
 const fileName = (name: string): string => name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'page';
+/** An address's path, never its query: the query may carry a session or a key. */
+const pathOf = (url: string): string => {
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return url.split(/[?#]/)[0]!;
+  }
+};
 const unavailable = (error: unknown): ToolResult => ({
   kind: 'error',
   errorClass: 'no_computer',
@@ -92,10 +106,59 @@ export function computerTools(opts: { telemetry?: Telemetry } = {}): Tool[] {
     },
   };
 
+  const saveResponses: Tool = {
+    name: 'save_responses',
+    description:
+      'Save the data the page already loaded from its own site (the JSON of its API calls) to files on your computer, to read with run_script. Give part of the addresses, such as "/api/". Each is saved as responses/<n>-<path>.json in your folder. Nothing is saved while the page has a filled password field, and a response that looks like it holds a key or token is left out.',
+    inputs: RESPONSES_INPUTS,
+    family: 'browser',
+    levels: ['worker'],
+    scope: { kind: 'everywhere' },
+    needsYes: false,
+    answersLater: false,
+    check: checkWith(RESPONSES_INPUTS),
+    async run(args, ctx): Promise<ToolResult> {
+      const problem = mismatch(RESPONSES_INPUTS, args);
+      if (problem) return { kind: 'error', errorClass: 'bad_args', message: problem };
+      if (!ctx.browser) return { kind: 'error', errorClass: 'no_browser', message: 'save_responses needs a browser.' };
+      let computer;
+      try {
+        computer = await computerOf(ctx);
+      } catch (error) {
+        return unavailable(error);
+      }
+      const read = (await ctx.browser.act({ tool: 'responses', match: String(args.match) } as never)) as PageResult<{ responses: SavedResponse[] }>;
+      if (!read.ok) return { kind: 'error', errorClass: read.errorClass, message: read.message };
+      if (!read.data) return { kind: 'error', errorClass: 'unsupported', message: 'This browser cannot give the responses its page received.' };
+      const files: Array<{ name: string; url_path: string; status: number; bytes: number }> = [];
+      const left: string[] = [];
+      for (const response of read.data.responses) {
+        const urlPath = pathOf(response.url);
+        if (scrubString(response.body) !== response.body) {
+          left.push(urlPath);
+          continue;
+        }
+        const name = `responses/${files.length + 1}-${fileName(urlPath)}.json`;
+        try {
+          await telemetry.span({ kind: 'engine', name: 'computer save', attrs: { path: name, bytes: response.bytes, url: urlPath, ...whereOf(computer.machine) } }, () =>
+            computer.putFile(`${computer.folder(ctx.session)}/${name}`, response.body),
+          );
+        } catch (error) {
+          return unavailable(error);
+        }
+        files.push({ name, url_path: urlPath, status: response.status, bytes: response.bytes });
+      }
+      const data = { files, ...(left.length ? { left_out: left } : {}) };
+      const note = left.length ? ` ${left.length} left out because they look like they hold a key or token.` : '';
+      if (!files.length) return { kind: 'ok', output: `save_responses: no response of this site with "${String(args.match)}" in its address was saved.${note} Read the page the ordinary way, or try another part of the address.\n${JSON.stringify(data)}`, data };
+      return { kind: 'ok', output: `save_responses: saved ${files.length} responses.${note} Read them with run_script.\n${JSON.stringify(data)}`, data };
+    },
+  };
+
   const runScript: Tool = {
     name: 'run_script',
     description:
-      'Run a script on your computer, in your folder, where the pages you saved are. It must print one JSON value of at most 8 KB: give back the rows or facts you need, never the whole page. Python has BeautifulSoup and lxml. The computer has no internet.',
+      'Run a script on your computer, in your folder, where the pages and responses you saved are. It must print one JSON value of at most 8 KB: give back the rows or facts you need, never the whole page. Python has BeautifulSoup and lxml. The computer has no internet.',
     inputs: RUN_INPUTS,
     family: 'code',
     levels: ['worker'],
@@ -143,5 +206,5 @@ export function computerTools(opts: { telemetry?: Telemetry } = {}): Tool[] {
     },
   };
 
-  return [savePage, runScript];
+  return [savePage, runScript, saveResponses];
 }

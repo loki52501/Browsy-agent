@@ -15,6 +15,7 @@ export type Shot = { mime: 'image/png'; base64: string; width: number; height: n
 
 export type TabInfo = { tab: string; url: string; title: string; current: boolean };
 export type PageText = { url: string; title: string; text: string; offset: number; total: number };
+export type SavedResponse = { url: string; status: number; mime: string; body: string; bytes: number };
 export type FilePayload = { name: string; mime: string; base64: string };
 
 /** The page as read, with the pop-up floating over it when there is one. */
@@ -45,6 +46,11 @@ export type PageAction =
   | { tool: 'read_text'; offset?: number }
   /** The page as it stands now as HTML, password fields blank; `scrollToEnd` first scrolls until the page stops growing, then back. */
   | { tool: 'html'; scrollToEnd?: boolean }
+  /**
+   * The page's own data: responses it received whose address contains `match`, on its own site, JSON or
+   * text, at most 50 and 8 MB. Never headers or cookies. Refused while the page has a filled password field.
+   */
+  | { tool: 'responses'; match: string }
   | { tool: 'tabs'; op: 'list' | 'new' | 'switch' | 'close'; tab?: string; url?: string }
   | { tool: 'history'; direction: 'back' | 'forward' };
 
@@ -56,6 +62,7 @@ export type PageData = {
   read_text: PageText;
   html: { html: string; url: string; title: string; scrolls: number };
   tabs: TabInfo[];
+  responses: { responses: SavedResponse[] };
 };
 
 export type PageResult<D = unknown> = { ok: true; output?: string; data?: D } | { ok: false; errorClass: string; message: string };

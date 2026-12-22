@@ -7,7 +7,8 @@
 //   browser   captcha (Notte's solver, else the person with a live link)             worker
 //             pay (Stripe Link through Notte: the person approves, the vault fills)  worker
 //   code      run_js (5 lines at most)                                               worker
-//   computer  save_page (browser family) run_script (code family), with a computer   worker
+//   computer  save_page save_responses (browser family) run_script (code family),    worker
+//             with a computer
 //   you       ask_user hand_over                                                     all
 //   reading   read_file                                                              all
 //
@@ -33,7 +34,7 @@ export { renderChange, renderPage, renderPopup } from './render.ts';
 export { youTools } from './you.ts';
 
 export type CoreToolOptions = BrowserToolOptions & {
-  /** The service gives agents a computer: workers get save_page and run_script. */
+  /** The service gives agents a computer: workers get save_page, save_responses and run_script. */
   computer?: boolean;
   telemetry?: Telemetry;
 };

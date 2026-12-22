@@ -8,7 +8,8 @@ import { pageClearRest, pageFind, pageHtml, pageLib, pageObserve, pagePoint, pag
 import type { PageLib } from './inpage.ts';
 import { parseKeys } from './keys.ts';
 import type { KeyPress } from './keys.ts';
-import type { PageAction, PageRead, PageResult, PageSession, Region, Shot, TabInfo } from './page.ts';
+import type { PageAction, PageRead, PageResult, PageSession, Region, SavedResponse, Shot, TabInfo } from './page.ts';
+import { onSite } from '../recipes/check.ts';
 
 const TEXT_CAP = 6000;
 const ELEMENT_CAP = 150;
@@ -27,8 +28,13 @@ const REAL_MOVES = 6;
 const READ_TEXT_CHARS = 20_000;
 /** A zoomed region is enlarged until it is about this wide, at most four times. */
 const ZOOM_WIDTH = 1280;
+/** The responses remembered for save_responses, and the most it gives back at once. */
+const RESPONSES_KEPT = 300;
+const RESPONSES_CAP = 50;
+const RESPONSES_BYTES = 8 * 1024 * 1024;
+const READABLE_MIME = /json|^text\//i;
 
-type ErrorClass = 'stale_ref' | 'timeout' | 'navigation' | 'js_error' | 'disconnected' | 'bad_args' | 'no_tab';
+type ErrorClass = 'stale_ref' | 'timeout' | 'navigation' | 'js_error' | 'disconnected' | 'bad_args' | 'no_tab' | 'refused';
 
 /** Thrown inside act() and turned into an ActResult at its edge. */
 class ActFailure extends Error {
@@ -49,6 +55,15 @@ const fingerprint = (url: string, text: string, elements: PageElement[]): string
     .update(`${hash < 0 ? url : url.slice(0, hash)}\n${text}\n${JSON.stringify(elements)}`)
     .digest('hex')
     .slice(0, 16);
+};
+
+/** The host of an address, or null when it has none (about:blank, a data: page). */
+const hostIn = (url: string): string | null => {
+  try {
+    return new URL(url).hostname || null;
+  } catch {
+    return null;
+  }
 };
 
 function normalizeUrl(raw: string): string {
@@ -89,6 +104,8 @@ function pngSize(base64: string): { width: number; height: number } {
 /** One open tab and what its page is doing, so actions can wait for it to settle. */
 /** `inflight` maps each open request to when it started. */
 type Tab = { targetId: string; sessionId: string; inflight: Map<string, number>; loading: boolean; loadWaiters: Set<() => void>; mainFrame: string };
+/** A response the page received: never its headers or cookies. `done` once its body has fully arrived. */
+type Seen = { requestId: string; sessionId: string; url: string; status: number; mime: string; done: boolean };
 type TargetInfo = { targetId: string; type: string; url: string; title: string };
 
 /** What a handler hands back: nothing, a line for the agent, or a line with data. */
@@ -112,6 +129,7 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; s
 
   async function attach(cdp: CdpClient): Promise<PageSession> {
     const tabs = new Map<string, Tab>();
+    const responses: Seen[] = [];
     const labels = new Map<string, string>();
     const labelOf = (targetId: string): string => {
       let label = labels.get(targetId);
@@ -129,7 +147,15 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; s
       });
     };
     onTab('Network.requestWillBeSent', (tab, p) => tab.inflight.set(p.requestId, Date.now()));
-    onTab('Network.loadingFinished', (tab, p) => tab.inflight.delete(p.requestId));
+    onTab('Network.loadingFinished', (tab, p) => {
+      tab.inflight.delete(p.requestId);
+      const seen = responses.findLast((r) => r.requestId === p.requestId && r.sessionId === tab.sessionId);
+      if (seen) seen.done = true;
+    });
+    onTab('Network.responseReceived', (tab, p) => {
+      responses.push({ requestId: p.requestId, sessionId: tab.sessionId, url: String(p.response.url), status: Number(p.response.status), mime: String(p.response.mimeType ?? ''), done: false });
+      if (responses.length > RESPONSES_KEPT) responses.shift();
+    });
     onTab('Network.loadingFailed', (tab, p) => tab.inflight.delete(p.requestId));
     onTab('Page.frameStartedLoading', (tab, p) => p.frameId === tab.mainFrame && (tab.loading = true));
     onTab('Page.frameStoppedLoading', (tab, p) => p.frameId === tab.mainFrame && (tab.loading = false));
@@ -537,6 +563,26 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; s
           await evaluate(`scrollTo(0, ${from})`);
         }
         return { data: { ...(await inPage(pageHtml)), scrolls } };
+      },
+      async responses({ match }) {
+        if (!match.trim()) throw new ActFailure('bad_args', 'save_responses needs part of an address to match, such as "/api/".');
+        const page = await evaluate(`({ url: location.href, password: [...document.querySelectorAll('input[type="password" i]')].some((el) => el.value !== '') })`);
+        if (page.password) throw new ActFailure('refused', 'This page has a filled password field, so its responses are not saved.');
+        const site = hostIn(String(page.url));
+        if (!site) throw new ActFailure('bad_args', 'The page is not on a site, so it has no responses of its own.');
+        const wanted = responses.filter((r) => r.done && tabs.has(r.sessionId) && r.url.includes(match) && READABLE_MIME.test(r.mime) && onSite(hostIn(r.url), site)).slice(-RESPONSES_CAP);
+        const saved: SavedResponse[] = [];
+        let total = 0;
+        for (const r of wanted) {
+          const reply = await cdp.send<{ body: string; base64Encoded: boolean }>('Network.getResponseBody', { requestId: r.requestId }, r.sessionId).catch(() => undefined);
+          if (!reply) continue;
+          const body = reply.base64Encoded ? Buffer.from(reply.body, 'base64').toString('utf8') : reply.body;
+          const bytes = Buffer.byteLength(body);
+          if (total + bytes > RESPONSES_BYTES) continue;
+          total += bytes;
+          saved.push({ url: r.url, status: r.status, mime: r.mime, body, bytes });
+        }
+        return { data: { responses: saved } };
       },
       async read_text({ offset }) {
         return { data: await inPage(pageText, Math.max(0, Math.round(offset ?? 0)), READ_TEXT_CHARS) };

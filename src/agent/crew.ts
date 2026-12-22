@@ -51,6 +51,7 @@ const COMPUTER = [
   'For a long list such as search results or a table, save the page with save_page and read it with one run_script that prints only the rows you need (Python has BeautifulSoup). save_page scrolls to the end itself, so the whole list is saved. Do not change the page\'s own filters or sort to read the list; filter in the script. If save_page or run_script says your computer cannot be used now, read the page the ordinary way.',
   'A list script prints {"read": rows read, "dropped": {each filter: rows it dropped}, "rows": [...]}, so your answer can say, for example, "231 flights read, 198 outside the time window, 30 to other airports". Give each row its position in the list (1 for the first) and the data-browsy-ref of its button or link (such as the Book button).',
   'To act on a row you chose, click the ref the script gave for it. Do not search the page for it again.',
+  "When a page loads its data from the site's own API, save those responses with save_responses and read them with one run_script, instead of calling the API from inside the page with run_js.",
 ];
 
 const team = (who: string): string[] => [
