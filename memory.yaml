@@ -9,10 +9,10 @@ updated: 2026-12-22T16:30:00Z
 
 now:
   task: A-F spec (titles, memory across tasks, speed, questions/queueing, search first, asking when vague) on browsy-build; order A,B,C,D,E,F; commit each part, push when all six done, do NOT deploy (owner runs deploy-live.sh)
-  step: Live at a85fe24 (before cb2fc1f) - Postgres stores (user memory, events, recipes, watch files) and recall by meaning (pgvector 1.0.0 installed in agent-app-pg via apt postgresql-16-pgvector; text-embedding-3-large 3072; exact search). Backups /home/admin/browsy-backups/20261222T153018Z (data copy + browsy.dump). Backfill command scripts/embed-backfill.ts NOT run (owner says go). Multi-user + encrypted history (items 7,8,10,11) still building in a worktree agent. Dream job design approved by owner but build waits for an explicit go.
+  step: Live at 0363903 (before a85fe24) - Postgres stores, recall by meaning (pgvector 1.0.0, text-embedding-3-large 3072, exact search), multi-user (owner-only /user add|remove, /users, /model; files per chat; panel chat picker; pay owner-only), history encryption ready but OFF on live (no BROWSY_HISTORY_KEY). Backups /home/admin/browsy-backups/20261222T153018Z and 20261222T154804Z. Backfill scripts/embed-backfill.ts NOT run (waits for owner go). Dream job design approved, build waits for go.
   facts: live Anthropic key reaches 16 models incl. claude-opus-5-6, sonnet-5-6, haiku-5-5, fable-5-2; live OpenAI key 401. Chat record measured ~302 tokens after two short tasks, cap ~2,500
   started: 2026-12-22
-  live: at a85fe24; OpenAI key bad in browsy.env/models.json (owner to re-enter in Settings)
+  live: at 0363903; OpenAI key bad in browsy.env/models.json (owner to re-enter in Settings)
 
 next:
   - Try the real Telegram bot on the new service, and ClaudeModel live once the Anthropic limit resets (2027-01-01)
