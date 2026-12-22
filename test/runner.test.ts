@@ -11,7 +11,7 @@ import { call, gate, outputs, say, scripted, scriptedBy, spec, tool, userTexts }
 const choice: ModelChoice = { endpoint: 'fake', model: 'm1' };
 const browser: BrowserProvider = { name: 'none', open: () => Promise.reject(new Error('not used')) };
 
-function setup(agent: (task: Task) => BrowsyAgent, opts: { maxConcurrent?: number; onItem?: (task: Task, session: string, item: Item) => void } = {}) {
+function setup(agent: (task: Task) => BrowsyAgent, opts: { maxConcurrent?: number; onItem?: (task: Task, session: string, item: Item) => void; computer?: Parameters<typeof createRunner>[0]['computer'] } = {}) {
   const store = openStore({ defaults: { lead: choice, judge: choice } });
   const runner = createRunner({ store, browser, agent, ...opts });
   const create = (id: string) => {
@@ -216,9 +216,25 @@ test('a running session can be found by its id, and not once its task has ended'
   assert.equal(runner.session(sessions[0] as never), undefined);
 });
 
-test('recover fails tasks left open by an earlier process', () => {
+test('recover stops tasks left open by an earlier process, and never runs them again', () => {
   const { runner, create, task } = setup(() => worker(scripted([() => say('ok')])));
   const id = create('a');
   runner.recover();
-  assert.equal(task(id)?.status, 'failed');
+  assert.equal(task(id)?.status, 'stopped');
 });
+
+test("a stopped task's computer is closed with it, as when the service stops", async () => {
+  const closed: string[] = [];
+  const blocked = tool('hang', (_args, ctx) => new Promise((_resolve, reject) => ctx.signal.addEventListener('abort', () => reject(new Error('stopped')))));
+  const computer = (task: Task) => ({ access: { get: () => Promise.reject(new Error('unused')) }, close: async () => void closed.push(task.id) });
+  const { runner, create, until } = setup(() => worker(scripted([() => call('hang')]), [blocked]), { computer });
+  const id = create('a');
+  runner.start(id);
+  await until(id, 'running');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  runner.stop(id);
+  await runner.idle();
+  await until(id, 'stopped');
+  assert.deepEqual(closed, ['a']);
+});
+

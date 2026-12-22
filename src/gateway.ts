@@ -55,7 +55,9 @@ function outboundText(event: Event, task: Task): string | undefined {
     case 'task.failed':
       return `Could not finish: ${event.error}`;
     case 'task.stopped':
-      return 'Stopped.';
+      return event.restarted
+        ? `Stopped: Browsy restarted while "${task.title}" was running. It will not run again by itself; send the request again to run it.`
+        : 'Stopped.';
     case 'anomaly':
       return event.anomaly.severity === 'high' && event.remedy.kind === 'ask_user' ? event.remedy.message : undefined;
     default:

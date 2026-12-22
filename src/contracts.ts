@@ -154,7 +154,8 @@ export type EventBody =
   | { type: 'task.stop_requested'; taskId: TaskId; by: 'telegram' | 'panel' }
   | { type: 'task.done'; taskId: TaskId; answer: string }
   | { type: 'task.failed'; taskId: TaskId; error: string }
-  | { type: 'task.stopped'; taskId: TaskId }
+  /** `restarted`: the service stopped or crashed while the task ran; it is not run again by itself. */
+  | { type: 'task.stopped'; taskId: TaskId; restarted?: true }
   | { type: 'browser.opened'; taskId: TaskId; provider: string; liveViewUrl?: string }
   // step.model, step.action and anomaly were written by the first agent loop. Nothing writes them now; logs that hold them still replay.
   | {

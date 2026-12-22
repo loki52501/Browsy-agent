@@ -187,7 +187,8 @@ export function createRunner(deps: {
     recover() {
       for (const task of store.state().tasks.values()) {
         if (!TERMINAL.includes(task.status) && !live.has(task.id) && !waiting.includes(task.id)) {
-          store.append({ type: 'task.failed', taskId: task.id, error: 'The service restarted while this task was running.' });
+          // Marked stopped, never run again by itself; the gateway tells the person once, naming it.
+          store.append({ type: 'task.stopped', taskId: task.id, restarted: true });
         }
       }
     },

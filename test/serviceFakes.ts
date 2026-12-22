@@ -29,12 +29,15 @@ export async function fakeTelegram() {
   const sent: string[] = [];
   const updates: Json[] = [];
   let wake: (() => void) | undefined;
+  let confirmed = 0;
   const api = await serve(async (url, body) => {
     const method = /^\/bot[^/]+\/(\w+)$/.exec(url)?.[1];
     if (method === 'sendMessage') return { ok: true, result: { message_id: 900 + sent.push(String(body.text)) } };
     if (method === 'createForumTopic') return { ok: false, error_code: 400, description: 'Bad Request: the chat is not a forum' };
     if (method !== 'getUpdates') return undefined;
-    const ready = () => updates.filter((u) => u.update_id >= (body.offset ?? 0));
+    // As Telegram does: an offset confirms every update before it, and those are never sent again, to any poller.
+    confirmed = Math.max(confirmed, Number(body.offset ?? 0));
+    const ready = () => updates.filter((u) => u.update_id >= confirmed);
     if (ready().length === 0 && Number(body.timeout) > 0) await new Promise<void>((resolve) => (wake = resolve));
     return { ok: true, result: ready() };
   });
