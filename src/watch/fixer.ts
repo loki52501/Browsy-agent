@@ -78,6 +78,8 @@ const failed = (span: SpanRecord): boolean => span.status === 'error' || span.st
 function coreFailuresOf(run: Run): SpanRecord[] {
   return run.spans.filter((span) => {
     if (!failed(span)) return false;
+    // An engine act is the browser half of a tool step: a stale ref there is the agent's mistake, as it is on the step.
+    if (span.kind === 'engine' && span.name === 'act') return span.attrs.action !== 'run_js' && CORE_ERRORS.has(span.error ?? '');
     if (span.kind === 'engine' || span.kind === 'llm' || span.kind === 'channel.in' || span.kind === 'channel.out') return true;
     return span.kind === 'tool' && span.name !== 'run_js' && CORE_ERRORS.has(String(span.attrs.errorClass ?? ''));
   });

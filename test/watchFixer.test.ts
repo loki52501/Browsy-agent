@@ -134,6 +134,14 @@ test('a recipe is never proposed over a gap in the core', async () => {
   assert.equal(overruled.kind, 'bug_report');
   assert.match(overruled.change, /js_error/);
 
+  // A click on a ref that is gone fails in the engine too, slow or fast; that is the agent's mistake, not the core's.
+  const stale = createMemoryTelemetry();
+  const staleFlag = await loopingRun(stale, [{ kind: 'engine', name: 'act', status: 'error', error: 'stale_ref', attrs: { action: 'click' } }]);
+  assert.equal((await createFixer({ agent: scriptedAgent({ result: answer({ ...tool, coreGap: false }) }).agent, traces: catscanTraces(stale) }).propose(staleFlag)).kind, 'recipe');
+  const crashed = createMemoryTelemetry();
+  const crashedFlag = await loopingRun(crashed, [{ kind: 'engine', name: 'act', status: 'error', error: 'js_error', attrs: { action: 'click' } }]);
+  assert.equal((await createFixer({ agent: scriptedAgent({ result: answer({ ...tool, coreGap: false }) }).agent, traces: catscanTraces(crashed) }).propose(crashedFlag)).kind, 'bug_report');
+
   // A site note is not a way around the core, so it is left alone even then.
   const note = await createFixer({ agent: scriptedAgent({ result: answer({ kind: 'site_note', what: 'w', change: 'c', coreGap: false }) }).agent, traces: catscanTraces(broken) }).propose(brokenFlag);
   assert.equal(note.kind, 'site_note');
