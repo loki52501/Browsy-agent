@@ -5,7 +5,7 @@
 //   node explore/flight/crew.ts                          as the original run, no recipes
 //   node explore/flight/crew.ts <recipes.jsonl>          workers on a site are offered use_recipe from that library
 //   BROWSY_COMPUTER=on node explore/flight/crew.ts ...   workers also get a computer (save_page, run_script) on smol;
-//                                                        the machine is deleted after the run
+//                                                        the machine, a job's, is deleted after the run
 import { createComputers, ownerKey, type Owner } from '../../src/computer/computers.ts';
 import { createLease } from '../../src/computer/lease.ts';
 import { smolClient } from '../../src/jobs/smol.ts';
@@ -24,7 +24,8 @@ const recipes = file ? openRecipeLibrary({ file, onBadLine: (line) => console.lo
 if (recipes) console.log(`recipes offered: ${recipes.versions().filter((r) => r.on).map((r) => r.id).join(', ') || 'none'}`);
 
 const smol = smolClient({ apiKey: process.env.SMOLMACHINES_API_KEY ?? '' });
-const owner: Owner = { kind: 'user', user: 'explore-flight' };
+// A job's machine is deleted when the run ends (a user's is paused, which leaves a checkpoint behind).
+const owner: Owner = { kind: 'job', job: `explore-flight-${Date.now()}` };
 const computer = process.env.BROWSY_COMPUTER === 'on' ? { computers: createComputers({ smol, lease: createLease(), image: { type: 'smolmachine', reference: process.env.BROWSY_COMPUTER_IMAGE ?? '' } }), owner } : undefined;
 let run;
 try {
