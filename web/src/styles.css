@@ -357,3 +357,15 @@ hr.rule { border: 0; border-top: 1px solid var(--rule-soft); margin: 12px 0; }
 .flow li { margin: 2px 0; }
 .linkish { border: 0; background: none; padding: 0; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; font: inherit; }
 .linkish:hover { color: var(--brick); }
+
+/* A browser session's replay, in step with its steps. */
+.replay { display: grid; grid-template-columns: minmax(0, 3fr) minmax(220px, 2fr); gap: 12px; align-items: start; }
+.replay-video video { width: 100%; max-height: 60vh; background: #000; border-radius: 3px; display: block; }
+.replay-video .state { min-height: 180px; display: grid; place-content: center; text-align: center; border: 1px dashed var(--rule); border-radius: 3px; padding: 16px; }
+.replay-steps { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow: auto; font-size: 12px; }
+.replay-step { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 8px; width: 100%; text-align: left; border: 0; border-left: 3px solid transparent; background: none; padding: 4px 6px; cursor: pointer; color: var(--ink); }
+.replay-step span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.replay-step:hover { background: var(--row-hover); }
+.replay-step[aria-pressed="true"] { background: var(--row-selected); }
+.replay-step[aria-current="step"] { border-left-color: var(--brick); font-weight: 600; }
+@media (max-width: 900px) { .replay { grid-template-columns: 1fr; } }

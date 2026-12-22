@@ -2,6 +2,7 @@
 // per-trace summaries, the gauges and the clean-up, plus the wrappers put around the model router,
 // the browser, the channel and the event log. With MONITOR=off nothing is wrapped and everything
 // gets the no-op telemetry.
+import { replayDirOf } from './replays.ts';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -38,7 +39,7 @@ function days(raw: string | undefined, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
-/** MONITOR=on|off (default on), MONITOR_PAYLOADS=full|summary|off, MONITOR_SPAN_DAYS, MONITOR_PAYLOAD_DAYS, MONITOR_METRIC_DAYS. */
+/** MONITOR=on|off (default on), MONITOR_PAYLOADS=full|summary|off, MONITOR_SPAN_DAYS, MONITOR_PAYLOAD_DAYS, MONITOR_METRIC_DAYS, MONITOR_REPLAY_DAYS (default the span days). */
 export function monitorConfig(env: Record<string, string | undefined>): MonitorConfig {
   const payloads = env.MONITOR_PAYLOADS?.trim();
   return {
@@ -208,7 +209,7 @@ export async function createMonitor(opts: MonitorOptions): Promise<Monitor> {
     { name: 'memory.free_mb', read: () => Math.floor(os.freemem() / 2 ** 20) },
     { name: 'monitor.queue', read: () => recorder.queued },
   ]);
-  const stopRetention = startRetention(store, config.days, metrics);
+  const stopRetention = startRetention(store, config.days, metrics, { dir: replayDirOf(opts.env, opts.dataDir), days: days(opts.env.MONITOR_REPLAY_DAYS, config.days.spans) });
 
   const flush = async () => {
     await recorder.flush();
@@ -235,6 +236,7 @@ export async function createMonitor(opts: MonitorOptions): Promise<Monitor> {
       models: () => opts.settings?.() ?? {},
       recorder: () => ({ queued: recorder.queued, dropped: recorder.dropped }),
       taskOf: opts.taskOf,
+      replayDir: replayDirOf(opts.env, opts.dataDir),
     }),
     onSpan(listener) {
       listeners.add(listener);

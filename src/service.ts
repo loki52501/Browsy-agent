@@ -24,6 +24,7 @@ import { openBaselines } from './watch/baseline.ts';
 import { createFixer, FIXER_INSTRUCTIONS, FIXER_OUTPUT } from './watch/fixer.ts';
 import { siteKey } from './recipes/check.ts';
 import { createRedactor } from './redact.ts';
+import { replayDirOf } from './monitor/replays.ts';
 import { createComputers } from './computer/computers.ts';
 import { sharedLease } from './computer/fileLease.ts';
 import { markInFlight } from './live.ts';
@@ -66,7 +67,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   const router = monitor.router(models);
   const browser =
     config.browser.kind === 'notte'
-      ? monitor.browser(notteBrowser({ apiKey: config.browser.apiKey, proxies: false, onSession: (sessionId) => monitor.telemetry.annotate({ sessionId }) }), { proxies: false })
+      ? monitor.browser(notteBrowser({ apiKey: config.browser.apiKey, proxies: false, onSession: (sessionId) => monitor.telemetry.annotate({ sessionId }), replayDir: replayDirOf(env, config.dataDir) }), { proxies: false })
       : monitor.browser(localChrome({ headless: config.browser.headless }), { headless: config.browser.headless });
   const unpriced = new Set<string>();
   const price = (model: string) => {

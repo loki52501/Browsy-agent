@@ -3,6 +3,7 @@
 // default the last 24 hours); lists page with ?cursor=&limit=. The shapes are in ../api.ts. This shell
 // parses the query, reads the store and hands the rows to the pure functions in ../aggregate.ts.
 // Ported from CATScan's Express router to node:http, Browsy having no dependencies.
+import { replayMeta, serveReplay } from '../replays.ts';
 import { linksOf } from '../links.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import * as agg from '../aggregate.ts';
@@ -35,6 +36,8 @@ export interface MonitorApiDeps {
   recorder: () => { queued: number; dropped: number };
   taskOf?: (traceId: string) => TaskInfo | null;
   now?: () => number;
+  /** Where browser replay videos are saved; absent: none are served. */
+  replayDir?: string;
 }
 
 /** Answers one request whose path starts with /monitor/api; `path` is the rest ("/traces"). */
@@ -296,6 +299,17 @@ export function createMonitorApi(deps: MonitorApiDeps): MonitorApi {
     try {
       if (req.method !== 'GET') return json(res, 405, { error: 'The monitoring API only reads.' });
       if (path === '/live') return live(req, res, query);
+      // A browser session's replay video, and when it starts, for the Trace screen's player.
+      const replay = /^\/replays\/([^/]+)(\/meta)?$/.exec(path);
+      if (replay) {
+        const sessionId = decodeURIComponent(replay[1] ?? '');
+        if (!deps.replayDir) return json(res, 404, { error: 'No replay folder is set.' });
+        if (replay[2]) {
+          const meta = /^[A-Za-z0-9-]{8,80}$/.test(sessionId) ? replayMeta(deps.replayDir, sessionId) : null;
+          return meta ? json(res, 200, meta) : json(res, 404, { error: 'No replay saved for this session (yet).' });
+        }
+        return serveReplay(deps.replayDir, sessionId, req, res);
+      }
       for (const { pattern, handler } of routes) {
         const match = pattern.exec(path);
         if (!match) continue;

@@ -5,6 +5,7 @@ import type { SpanDetailResponse, SpanRecord, TraceDetailResponse } from "../api
 import { CatsStrip } from "../components/CatsStrip.tsx";
 import { JsonView } from "../components/Code.tsx";
 import { Lanes, laneOf, serviceLane, type Lane } from "../components/Lanes.tsx";
+import { browserSessions, Replay } from "../components/Replay.tsx";
 import { ErrorState, ExportMenu, Loaded, Loading, Metrics, Sheet, Status, Tabs, Tag } from "../components/ui.tsx";
 import { agentRows } from "../lib/agents.ts";
 import { LAYERS, ROLES } from "../lib/domain.ts";
@@ -172,6 +173,11 @@ function TraceView({ d, selected }: { d: TraceDetailResponse; selected: string |
           <Lanes spans={d.spans} t0={t0} total={total} selected={selected} onSelect={select} now={d.live ? Date.now() : null} />
         </div>
       </Sheet>
+      {browserSessions(d.spans).map((id) => (
+        <Sheet key={id} title={`Browser ${id.slice(0, 8)}`} aside="the Notte replay, in step with the steps: click a step to jump to it">
+          <Replay sessionId={id} spans={d.spans} selected={selected} onSelect={select} live={d.live} />
+        </Sheet>
+      ))}
       <AgentTable spans={d.spans} selected={selected} />
       <div className="trace-layout">
         <Sheet title="Timeline" aside={`${num(d.spans.length)} spans, ${t.turns} turns, ${t.agents} agents, ${t.scripts} code actions`} flush>

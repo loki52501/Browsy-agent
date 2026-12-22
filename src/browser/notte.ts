@@ -1,4 +1,5 @@
 // Notte cloud browsers over the REST API at https://api.notte.cc (docs: Sessions API, CDP and Playwright).
+import { saveReplay } from './replay.ts';
 import type { PageProvider } from './page.ts';
 import { cdpSession } from './session.ts';
 
@@ -39,7 +40,15 @@ export async function startNotteSession(opts: { apiKey: string; baseUrl?: string
   return { sessionId, cdpUrl: body.cdp_url, ...(typeof body.viewer_url === 'string' ? { viewerUrl: body.viewer_url } : {}), stop };
 }
 
-export function notteBrowser(opts: { apiKey: string; baseUrl?: string; pointer?: boolean; proxies?: boolean; onSession?: (sessionId: string) => void }): PageProvider {
+export function notteBrowser(opts: {
+  apiKey: string;
+  baseUrl?: string;
+  pointer?: boolean;
+  proxies?: boolean;
+  onSession?: (sessionId: string) => void;
+  /** Where each session's replay video is saved once it has stopped (src/browser/replay.ts). Absent: none is kept. */
+  replayDir?: string;
+}): PageProvider {
   return {
     name: 'notte',
     async open(signal?: AbortSignal, session?: { label?: string }) {
@@ -51,7 +60,11 @@ export function notteBrowser(opts: { apiKey: string; baseUrl?: string; pointer?:
       return cdpSession({
         cdpUrl: started.cdpUrl,
         sessionId: started.sessionId,
-        onClose: started.stop,
+        onClose: async () => {
+          await started.stop();
+          // In the background: the replay is ready some seconds after the stop, and closing does not wait for it.
+          if (opts.replayDir) void saveReplay({ apiKey: opts.apiKey, ...(opts.baseUrl ? { baseUrl: opts.baseUrl } : {}), sessionId: started.sessionId, dir: opts.replayDir }).catch(() => undefined);
+        },
         ...(opts.pointer === false ? {} : { pointer: { label: session?.label ?? 'Browsy', color: POINTER_COLOR } }),
       });
     },
