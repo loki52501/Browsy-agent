@@ -126,7 +126,7 @@ export class ClaudeModel implements Model {
   constructor(opts: ClaudeModelOptions) {
     this.#opts = opts;
     this.#now = opts.now ?? Date.now;
-    this.#url = (opts.baseUrl ?? 'https://api.anthropic.com').replace(/\/+$/, '') + '/v1/messages';
+    this.#url = (opts.baseUrl ?? 'https://api.anthropic.com').replace(/\/+$/, '').replace(/\/v1$/, '') + '/v1/messages';
     this.name = opts.name ?? opts.model;
     this.contextTokens = opts.contextTokens ?? 200_000;
     this.price = listPrice(opts.model, opts.price);

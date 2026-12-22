@@ -188,7 +188,7 @@ function EndpointForm({ base, owner, onDone }: { base: EndpointView | null; owne
       </label>
       <label>
         Base address
-        <input className="input mono" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="default" spellCheck={false} />
+        <input className="input mono" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={kind === "anthropic" ? "default: https://api.anthropic.com" : "default: https://api.openai.com/v1"} spellCheck={false} />
       </label>
       <label>
         {base?.hasKey ? "New key (leave empty to keep the one set)" : "Key"}

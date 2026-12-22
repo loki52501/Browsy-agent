@@ -281,3 +281,20 @@ test('judge.nameTask: uses the model title, cut to 4 words, and falls back to th
   assert.equal(await modelJudge(async () => Promise.reject(new Error('down'))).nameTask(request), 'please find me the');
   assert.equal(await modelJudge(async () => replyWith('name_task', { title: 42 })).nameTask(request), 'please find me the');
 });
+
+test('an Anthropic base address given with its /v1 is the same address', async () => {
+  const seen: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    seen.push(String(input instanceof Request ? input.url : input));
+    return new Response(JSON.stringify({ content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }), { headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  try {
+    for (const baseUrl of ['https://api.anthropic.com/v1', 'https://api.anthropic.com/v1/', 'https://api.anthropic.com']) {
+      await anthropicEndpoint({ name: 'a', baseUrl, apiKey: 'k' }).complete('claude-haiku-5-5', { system: '', messages: [{ role: 'user', text: 'hi' }], tools: [] } as never).catch(() => undefined);
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.deepEqual([...new Set(seen)], ['https://api.anthropic.com/v1/messages']);
+});

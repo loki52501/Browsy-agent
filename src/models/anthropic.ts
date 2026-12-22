@@ -58,7 +58,8 @@ function fromWire(body: unknown): ModelReply {
 
 /** Anthropic Messages API. The model id is chosen per call. */
 export function anthropicEndpoint(opts: { name: string; baseUrl?: string; apiKey: string; contextTokens?: number }): ModelEndpoint {
-  const url = (opts.baseUrl ?? 'https://api.anthropic.com').replace(/\/+$/, '') + '/v1/messages';
+  // A base address given with its /v1 (as people copy it) is the same address: /v1/messages is added here.
+  const url = (opts.baseUrl ?? 'https://api.anthropic.com').replace(/\/+$/, '').replace(/\/v1$/, '') + '/v1/messages';
   return {
     name: opts.name,
     kind: 'anthropic',
