@@ -2,7 +2,8 @@
 // you type, and Search does nothing useful until a place is picked from that list. As on Cleartrip, a
 // fare button just under the box and a hotel link further down already hold a city's name before any
 // typing. `?plain=1` lists the places as plain text with no role, as Cleartrip does; `?popup=1` covers
-// the page with a pop-up a moment after it loads, closed by its "close (icon)" button.
+// the page with a pop-up a moment after it loads, closed by its "close (icon)" button; `?many=1` adds 25
+// links holding "Delhi", more than the page search's usual 20 results, as Cleartrip's route links do.
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -13,7 +14,7 @@ const PLACES = [
   'Bengaluru, IN - Kempegowda Airport (BLR)',
 ];
 
-const home = (other: string, plain: boolean, popup: boolean): string => `<!doctype html><html><head><title>Fly</title></head><body>
+const home = (other: string, plain: boolean, popup: boolean, many: boolean): string => `<!doctype html><html><head><title>Fly</title></head><body>
 <h1>Find flights</h1>
 <label for="from">From</label> <input id="from" type="text" autocomplete="off">
 <div><button id="fare">Fares from New Delhi ₹3,999</button></div>
@@ -26,6 +27,7 @@ const home = (other: string, plain: boolean, popup: boolean): string => `<!docty
 <label for="pw">Secret word</label> <input id="pw" type="password">
 <p id="note"></p>
 <div style="height:1500px"></div><a href="/hotels">Hotels in New Delhi</a>
+${many ? Array.from({ length: 25 }, (_, n) => `<a href="/deals/${n}">Delhi deal ${n + 1}</a>`).join(' ') : ''}
 <div id="popup" hidden style="position:fixed;inset:0;background:#fffe;z-index:10"><p>Log in for the best fares</p><button aria-label="close (icon)" onclick="this.parentElement.remove()">×</button></div>
 <script>
 const plain = ${plain}, popup = ${popup};
@@ -56,7 +58,7 @@ export async function startRecipeSite(): Promise<{ url: string; otherUrl: string
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://fly.test');
     const send = (html: string): void => void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html);
-    if (url.pathname === '/') return send(home(`http://localhost:${port}/`, url.searchParams.has('plain'), url.searchParams.has('popup')));
+    if (url.pathname === '/') return send(home(`http://localhost:${port}/`, url.searchParams.has('plain'), url.searchParams.has('popup'), url.searchParams.has('many')));
     if (url.pathname === '/results') {
       const from = (url.searchParams.get('from') ?? '').replace(/[^\w ]/g, '');
       const cls = (url.searchParams.get('class') ?? '').replace(/[^\w ]/g, '');

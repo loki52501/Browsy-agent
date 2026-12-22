@@ -108,6 +108,14 @@ test('on the Cleartrip shape, choose skips the fare button already holding the c
   });
 });
 
+test('choose finds the new option even when more than 20 elements already on the page hold the value', { skip }, async () => {
+  await withBrowser(async (browser, ctx) => {
+    const result = await replayer.replay(recipe({ steps: plainSteps(`${site.url}/?plain=1&many=1`) }), { city: 'Delhi', class: 'Economy' }, ctx);
+    assert.equal(result.kind, 'ok', result.kind === 'error' ? result.message : '');
+    assert.match((await browser.observe()).text, /Flights from DEL/);
+  });
+});
+
 test('choose stops and names the step when only an element already on the page holds the value', { skip }, async () => {
   await withBrowser(async (browser, ctx) => {
     const result = await replayer.replay(recipe({ steps: plainSteps(`${site.url}/?plain=1`) }), { city: 'Fares from New Delhi', class: 'Economy' }, ctx);

@@ -133,7 +133,8 @@ export function createReplayer(opts: ReplayerOptions = {}): Replayer {
       };
       /** Elements anywhere on the page holding the words, with their places; beyond what the element list shows. */
       const search = async (query: string): Promise<Found[]> => {
-        const result = (await browser.act({ tool: 'find', query } as unknown as Action)) as PageResult<{ found: Found[] }>;
+        // All the results, not the usual 20: links already on the page that hold the value rank above plain text and would crowd a new option out.
+        const result = (await browser.act({ tool: 'find', query, cap: 500 } as unknown as Action)) as PageResult<{ found: Found[] }>;
         if (!result.ok) throw new Misfit(result.message.split('\n')[0] ?? result.errorClass);
         if (!result.data) throw new Misfit('this browser cannot search the page');
         return result.data.found;

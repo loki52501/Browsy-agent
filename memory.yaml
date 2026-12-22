@@ -9,7 +9,7 @@ updated: 2026-12-22T12:00:00Z
 
 now:
   task: Part 1, recipes in place of coded learned tools
-  step: Option B. Shape changes built (1104b17); hand-written recipe cleartrip_set_route passed its test 3/3 on Notte (explore/flight/out/recipes.jsonl); crew run with the library is running (explore/flight/crew.ts). Flake with a background agent. Push browsy-build after the run.
+  step: Option B run done (trace imax-2026-12-22T05-34-44-004Z) and reported; the stop it found (find capped at 20) fixed and checked on Cleartrip with Delhi; crew not rerun. browsy-build pushed. Next is the owner's call (rerun, or Part 2 piece 1 design).
   started: 2026-12-22
 
 next:
@@ -19,6 +19,9 @@ next:
   - Owner to decide: open a PR from browsy-build into main
 
 done:
+  - when: 2026-12-22
+    what: Option B crew run with the recipe library; learn-test flake root causes (fixer counted engine stale_ref as a core gap when stored past 25 ms; test read /traces before task 2's summary); choose search asks find for up to 500 results
+    proof: crew run 368 s, worker 42 steps $1.68, total $1.73, use_recipe at worker step 2 stopped at step 10 of 11 (to "Delhi"); local repro test (25 links holding Delhi) fails before the cap fix and passes after; recipe try on Notte with Delhi ok; learn test under CPU burners 8/8 (was 13 of 17 failing); npm test 400/400
   - when: 2026-12-22
     what: Optional dismissal click and the new choose rule; Cleartrip recipe cleartrip_set_route (from, to; no date) hand-written
     proof: test/recipes.test.ts 15/15 (the fare-button test fails with the already-on-page rule removed); recipe test on Notte 3/3 pass in 124 s; npm test 398/398 before the field-value change, targeted files 35/35 after

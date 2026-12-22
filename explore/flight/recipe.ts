@@ -2,7 +2,7 @@
 // and To by typing each city and taking the option that appears nearest under the box. It does not
 // set the date or search; the agent does both by hand after it.
 //
-//   node explore/flight/recipe.ts try      one replay on Notte, then prints the page it ends on
+//   node explore/flight/recipe.ts try [from to]   one replay on Notte (the test's cities unless given), then prints the page it ends on
 //   node explore/flight/recipe.ts admit    the recipe test (three fresh Notte browsers, all three must pass);
 //                                          on a pass it is published, on, into explore/flight/out/recipes.jsonl
 import { mkdirSync } from 'node:fs';
@@ -60,7 +60,8 @@ if (process.argv[2] === 'try') {
     const ctx: ToolContext = { session: 'recipe-try' as SessionId, path: '/try', level: 'worker', signal: new AbortController().signal, browser: session };
     const recipe = { ...draft, id: 'cleartrip_set_route@0', version: 0, score: { uses: 0, passed: 0 }, createdAt: Date.now() } as const;
     const started = Date.now();
-    const result = await createReplayer().replay(recipe as never, draft.test.inputs, ctx);
+    const inputs = process.argv[3] && process.argv[4] ? { from: process.argv[3], to: process.argv[4] } : draft.test.inputs;
+    const result = await createReplayer().replay(recipe as never, inputs, ctx);
     console.log(`${result.kind} in ${((Date.now() - started) / 1000).toFixed(1)} s`);
     console.log((result.kind === 'ok' ? result.output : result.kind === 'error' ? result.message : '').slice(0, 2500));
     const page = await session.observe();

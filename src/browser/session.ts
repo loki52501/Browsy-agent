@@ -18,6 +18,7 @@ const SETTLE_MS = 2000;
 const SETTLE_LOADING_MS = 10_000;
 const MAX_WAIT_S = 30;
 const FIND_CAP = 20;
+const FIND_MAX = 500;
 const READ_TEXT_CHARS = 20_000;
 /** A zoomed region is enlarged until it is about this wide, at most four times. */
 const ZOOM_WIDTH = 1280;
@@ -488,9 +489,9 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; o
         const data: Shot = { mime: 'image/png', base64, ...pngSize(base64), region: shown };
         return { data };
       },
-      async find({ query }) {
+      async find({ query, cap }) {
         if (!query.trim()) throw new ActFailure('bad_args', 'find needs words to look for.');
-        return { data: await inPage(pageFind, query, FIND_CAP) };
+        return { data: await inPage(pageFind, query, Math.min(Math.max(cap ?? FIND_CAP, 1), FIND_MAX)) };
       },
       async read_text({ offset }) {
         return { data: await inPage(pageText, Math.max(0, Math.round(offset ?? 0)), READ_TEXT_CHARS) };

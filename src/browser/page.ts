@@ -40,7 +40,8 @@ export type PageAction =
   /** `ref` may be the file input, its button or its label; without it the page must have exactly one file input. */
   | { tool: 'set_files'; ref?: string; files: FilePayload[] }
   | { tool: 'screenshot'; region?: Region }
-  | { tool: 'find'; query: string }
+  /** `cap` raises the number of results from the usual 20, up to 500: a recipe's choose needs them all. */
+  | { tool: 'find'; query: string; cap?: number }
   | { tool: 'read_text'; offset?: number }
   | { tool: 'tabs'; op: 'list' | 'new' | 'switch' | 'close'; tab?: string; url?: string }
   | { tool: 'history'; direction: 'back' | 'forward' };
