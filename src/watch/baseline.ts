@@ -1,7 +1,7 @@
 // What a job on a site usually takes: the mean steps, tokens and time of the runs that went well.
 // A finished run is compared against it; a run far over it is flagged.
 import type { Baseline, Flag } from '../contracts.ts';
-import { openLog } from './jsonl.ts';
+import { openLog, type LogPlace } from './jsonl.ts';
 
 export type Measured = { steps: number; tokens: number; ms: number };
 
@@ -15,7 +15,7 @@ export interface Baselines {
 const keyOf = (site: string, job: string): string => `${site}\u0000${job}`;
 
 /** Kept in `file` (the latest line per site and job wins), or in memory without one. */
-export function openBaselines(file?: string): Baselines {
+export function openBaselines(file?: LogPlace<Baseline>): Baselines {
   const log = openLog<Baseline>(file);
   const rows = new Map<string, Baseline>();
   for (const row of log.read()) rows.set(keyOf(row.site, row.job), row);

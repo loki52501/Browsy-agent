@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { BrowserProvider, Fix, FixId, Flag, TaskId } from '../contracts.ts';
 import type { Telemetry } from '../monitor/Telemetry.ts';
 import type { Fixer } from './fixer.ts';
-import { openLog } from './jsonl.ts';
+import { openLog, type LogPlace } from './jsonl.ts';
 import type { FileRecipeLibrary } from '../recipes/library.ts';
 import { admit } from '../recipes/test.ts';
 import type { WatchMonitor } from './monitor.ts';
@@ -21,8 +21,8 @@ export type RepairDeps = {
   /** Where a new recipe is tested: a fresh browser per run. */
   browser: BrowserProvider;
   telemetry: Telemetry;
-  /** Every fix and each change of its status; in memory without one. */
-  file?: string;
+  /** Every fix and each change of its status, in this file (or Log); in memory without one. */
+  file?: LogPlace<Fix>;
   log?: (line: string) => void;
 };
 

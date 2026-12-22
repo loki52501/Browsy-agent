@@ -3,13 +3,14 @@
 // does change over a version's life (status, score, its switch) is a later line. Every recipe is
 // parsed on the way in, from publish and from the file alike.
 import type { Recipe, RecipeId, RecipeLibrary, RecipeStatus, SiteNote } from '../contracts.ts';
-import { openLog } from '../watch/jsonl.ts';
+import { openLog, type LogPlace } from '../watch/jsonl.ts';
 import { siteKey } from './check.ts';
 import { parseRecipeDraft } from './parse.ts';
 
 const STATUSES: RecipeStatus[] = ['draft', 'trial', 'trusted', 'retired'];
 
-type Entry =
+/** One line of the library's log. */
+export type LibraryEntry =
   | { t: 'recipe'; recipe: Recipe }
   | { t: 'status'; id: RecipeId; status: RecipeStatus }
   | { t: 'score'; id: RecipeId; passed: boolean }
@@ -29,14 +30,14 @@ export interface FileRecipeLibrary extends RecipeLibrary {
 }
 
 /** Kept in `file`, or in memory without one. A line that does not parse as a recipe is skipped and reported through `onBadLine`. */
-export function openRecipeLibrary(opts: { file?: string; now?: () => number; onBadLine?: (message: string) => void } = {}): FileRecipeLibrary {
+export function openRecipeLibrary(opts: { file?: LogPlace<LibraryEntry>; now?: () => number; onBadLine?: (message: string) => void } = {}): FileRecipeLibrary {
   const now = opts.now ?? Date.now;
-  const log = openLog<Entry>(opts.file);
+  const log = openLog<LibraryEntry>(opts.file);
   const recipes = new Map<RecipeId, Recipe>();
   const notes: SiteNote[] = [];
   let allOn = true;
 
-  function apply(entry: Entry): void {
+  function apply(entry: LibraryEntry): void {
     if (entry.t === 'recipe') {
       const { id, version, score, createdAt, status, on, ...draft } = entry.recipe;
       const parsed = parseRecipeDraft(draft, entry.recipe.from);
@@ -54,7 +55,7 @@ export function openRecipeLibrary(opts: { file?: string; now?: () => number; onB
   }
   for (const entry of log.read()) apply(entry);
 
-  const write = (entry: Entry): void => {
+  const write = (entry: LibraryEntry): void => {
     log.append(entry);
     apply(entry);
   };

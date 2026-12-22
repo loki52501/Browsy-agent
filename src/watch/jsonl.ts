@@ -1,5 +1,5 @@
-// An append-only JSONL file, the storage under the tool library, the flags and the baselines.
-// Without a file the log lives in memory only (tests).
+// An append-only JSONL file, the storage under the recipe library, the flags, the fixes and the baselines.
+// Given a Log instead (a Postgres table, src/pgLog.ts), that is the storage. Without either it lives in memory only (tests).
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
@@ -9,7 +9,11 @@ export interface Log<T> {
   append(entry: T): void;
 }
 
-export function openLog<T>(file?: string): Log<T> {
+/** Where a log is kept: a file, a Log of another kind, or nothing (memory only). */
+export type LogPlace<T> = string | Log<T> | undefined;
+
+export function openLog<T>(file?: LogPlace<T>): Log<T> {
+  if (typeof file === 'object') return file;
   if (!file) {
     const lines: T[] = [];
     return { read: () => structuredClone(lines), append: (entry) => void lines.push(structuredClone(entry)) };

@@ -13,6 +13,7 @@ import type { EventStore, Inbound, Model, ModelChoice, Task, TaskId } from './co
 import { createGateway } from './gateway.ts';
 import { historyPlain, openPgUserMemory, openUserMemory, USER_TABLES, type UserStore } from './memory/userMemory.ts';
 import { EMBEDDING_TABLES, meaningOf, openAiEmbedder, startEmbedding } from './memory/embeddings.ts';
+import { openPgEventLog, openPgLog, type Flushing } from './pgLog.ts';
 import { openPostgres } from './postgres.ts';
 import { ChatModel } from './models/chatModel.ts';
 import { ClaudeModel } from './models/claudeModel.ts';
@@ -75,7 +76,17 @@ export async function startService(env: Record<string, string | undefined>, log:
     env,
   });
 
-  const eventLog = openStore({ file: join(config.dataDir, 'events.jsonl'), defaults: config.defaults });
+  // Browsy's own stores go to Postgres when DATABASE_URL is set; files under the data folder otherwise.
+  const databaseUrl = env.DATABASE_URL?.trim();
+  const db = databaseUrl ? await openPostgres(databaseUrl) : undefined;
+  const flushing: Flushing[] = [];
+  const onDb = async <L extends Flushing>(opened: Promise<L>): Promise<L> => {
+    const store = await opened;
+    flushing.push(store);
+    return store;
+  };
+  const onError = (error: unknown): void => log(`A write to Postgres failed: ${error instanceof Error ? error.message : String(error)}`);
+  const eventLog = openStore({ ...(db ? { log: await onDb(openPgEventLog(db, { onError })) } : { file: join(config.dataDir, 'events.jsonl') }), defaults: config.defaults });
   // CATScan: one trace per request, made of spans. MONITOR=off leaves every part as it is.
   const monitor = await createMonitor({
     env,
@@ -122,7 +133,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   const filesDir = join(config.dataDir, 'files');
   // The recipe library: a worker on a site gets its notes, and use_recipe listing its recipes. A recipe
   // is data that our replayer carries out; nothing in it runs as code here.
-  const library = openRecipeLibrary({ file: join(config.dataDir, 'watch', 'recipes.jsonl'), onBadLine: (line) => log(`Recipe not loaded: ${line}`) });
+  const library = openRecipeLibrary({ file: db ? await onDb(openPgLog(db, 'recipes', { onError })) : join(config.dataDir, 'watch', 'recipes.jsonl'), onBadLine: (line) => log(`Recipe not loaded: ${line}`) });
   // The agents' computers: a smol machine per person, paused between requests. Without smol, workers have none.
   const computers = config.computer
     ? createComputers({ smol: smolClient({ apiKey: config.computer.smolApiKey, ...(config.computer.smolBaseUrl ? { baseUrl: config.computer.smolBaseUrl } : {}) }), lease: sharedLease(env), image: { type: 'smolmachine', reference: config.computer.image }, telemetry: monitor.telemetry })
@@ -134,9 +145,6 @@ export async function startService(env: Record<string, string | undefined>, log:
     recipeTool: (sites) => useRecipeTool(sites.flatMap((site) => library.recipesFor(site)), { record: (id, passed) => library.record(id, passed), telemetry: monitor.telemetry }),
   });
   const siteNotes = siteNotesFrom(() => library.notes());
-  // Browsy's own stores go to Postgres when DATABASE_URL is set; files under the data folder otherwise.
-  const databaseUrl = env.DATABASE_URL?.trim();
-  const db = databaseUrl ? await openPostgres(databaseUrl) : undefined;
   if (db) await db.query(USER_TABLES);
   // Recall by meaning: with Postgres and an OpenAI key, notes and history are embedded in the background.
   const embedder = db && env.OPENAI_API_KEY ? openAiEmbedder({ apiKey: env.OPENAI_API_KEY, ...(env.OPENAI_BASE_URL ? { baseUrl: env.OPENAI_BASE_URL } : {}) }) : undefined;
@@ -253,9 +261,9 @@ export async function startService(env: Record<string, string | undefined>, log:
     const traces = catscanTraces(monitor.store);
     const watch = createWatchMonitor({
       traces,
-      baselines: openBaselines(join(config.dataDir, 'watch', 'baselines.jsonl')),
+      baselines: openBaselines(db ? await onDb(openPgLog(db, 'baselines', { onError })) : join(config.dataDir, 'watch', 'baselines.jsonl')),
       sessions: (id) => runner.session(id),
-      file: join(config.dataDir, 'watch', 'flags.jsonl'),
+      file: db ? await onDb(openPgLog(db, 'flags', { onError })) : join(config.dataDir, 'watch', 'flags.jsonl'),
     });
     const fixerAgent = new BrowsyAgent(
       { name: 'fixer', level: 'orchestrator', instructions: FIXER_INSTRUCTIONS, model: modelFor(store.state().models.judge), tools: [], output: FIXER_OUTPUT, team: { on: false } },
@@ -268,7 +276,7 @@ export async function startService(env: Record<string, string | undefined>, log:
       library,
       browser,
       telemetry: monitor.telemetry,
-      file: join(config.dataDir, 'watch', 'fixes.jsonl'),
+      file: db ? await onDb(openPgLog(db, 'fixes', { onError })) : join(config.dataDir, 'watch', 'fixes.jsonl'),
       log,
     });
     const judged = new Set<TaskId>();
@@ -310,7 +318,7 @@ export async function startService(env: Record<string, string | undefined>, log:
   log(paired ? 'Telegram: listening.' : 'Telegram: pairing mode. Message the bot to get your chat id.');
   log(watching ? 'Watch and fix: on.' : 'Watch and fix: off (set BROWSY_WATCH=on).');
   log(monitor.mode === 'on' ? `Monitoring: on. Read it at ${panel.url}/monitor or with: node scripts/monitor-report.ts last` : 'Monitoring: off (MONITOR=off).');
-  log(db ? `User memory: Postgres (DATABASE_URL)${embedding ? ', recall by meaning on (text-embedding-3-large)' : ', recall by words'}.` : 'User memory: files under the data folder.');
+  log(db ? `Stores (user memory, events and tasks, recipes, watch files): Postgres (DATABASE_URL)${embedding ? '; recall by meaning on (text-embedding-3-large)' : '; recall by words'}.` : 'Stores: files under the data folder.');
 
   return {
     panelUrl: panel.url,
@@ -326,6 +334,7 @@ export async function startService(env: Record<string, string | undefined>, log:
       await panel.close();
       await monitor.stop();
       embedding?.stop();
+      await Promise.all(flushing.map((store) => store.flush()));
       await db?.close();
       unmark();
       if (live) markInFlight(0, env);

@@ -1,13 +1,27 @@
-// The event log: append-only JSONL on disk (or memory only), replayed into State on open.
+// The event log: append-only, on a JSONL file, a Postgres table (src/pgLog.ts) or in memory only, replayed into State on open.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, truncateSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { initialState, reduce } from './state.ts';
-import type { Event, EventStore, ModelChoice, Role } from './contracts.ts';
+import type { Event, EventStore, ModelChoice, Role, State } from './contracts.ts';
 
-export function openStore(opts: { file?: string; defaults: Record<Role, ModelChoice>; now?: () => number }): EventStore {
-  const { file } = opts;
+/** Where the events are kept. `chatId` is the person the event is about, when it is about one. */
+export type EventLog = {
+  read(): Event[];
+  append(event: Event, chatId: number | undefined): void;
+};
+
+/** The person an event is about: its own chat, or its task's. Undefined for an event of no person, such as a model change. */
+export function chatIdOf(event: Event, state: State): number | undefined {
+  if ('channel' in event) return event.channel.chatId;
+  if ('chatId' in event) return event.chatId;
+  return 'taskId' in event ? state.tasks.get(event.taskId)?.channel.chatId : undefined;
+}
+
+/** Kept in `file`, or in `log`, or in memory without either. */
+export function openStore(opts: { file?: string; log?: EventLog; defaults: Record<Role, ModelChoice>; now?: () => number }): EventStore {
+  const kept = opts.log ?? (opts.file ? fileEventLog(opts.file) : undefined);
   const now = opts.now ?? Date.now;
-  const log = file ? replay(file) : [];
+  const log = kept?.read() ?? [];
   const state = initialState(opts.defaults);
   for (const event of log) reduce(state, event);
   let seq = log.reduce((max, event) => Math.max(max, event.seq), 0);
@@ -39,7 +53,7 @@ export function openStore(opts: { file?: string; defaults: Record<Role, ModelCho
   return {
     append(body) {
       const event: Event = { ...body, seq: seq + 1, ts: now() };
-      if (file) appendFileSync(file, JSON.stringify(event) + '\n');
+      kept?.append(event, chatIdOf(event, state));
       seq = event.seq;
       log.push(event);
       reduce(state, event);
@@ -62,6 +76,10 @@ export function openStore(opts: { file?: string; defaults: Record<Role, ModelCho
       };
     },
   };
+}
+
+function fileEventLog(file: string): EventLog {
+  return { read: () => replay(file), append: (event) => appendFileSync(file, JSON.stringify(event) + '\n') };
 }
 
 /**

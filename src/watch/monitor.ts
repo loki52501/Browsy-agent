@@ -7,7 +7,7 @@ import { detect, remedyFor } from '../agent/detectors.ts';
 import type { AnomalyType, Effect, Flag, FlagId, FlagKind, Monitor, Session, SessionId, StepRecord, TaskId, TraceSource } from '../contracts.ts';
 import type { SpanRecord } from '../monitor/model.ts';
 import { overBaseline, severityOf, MIN_RUNS, type Baselines } from './baseline.ts';
-import { openLog } from './jsonl.ts';
+import { openLog, type LogPlace } from './jsonl.ts';
 import { agentsOf, asRun, asSpan } from './traces.ts';
 
 export interface WatchMonitor extends Monitor {
@@ -26,8 +26,8 @@ export type WatchDeps = {
   baselines: Baselines;
   /** The session behind an id, for `warn`. Without it no note is sent. */
   sessions?: (id: SessionId) => Session | undefined;
-  /** Flags are kept in this file across restarts; in memory without one. */
-  file?: string;
+  /** Flags are kept in this file (or Log) across restarts; in memory without one. */
+  file?: LogPlace<Flag>;
   now?: () => number;
 };
 
