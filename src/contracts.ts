@@ -564,3 +564,93 @@ export interface Monitor {
   warn(session: SessionId, note: string): void;
   flags(): Flag[];
 }
+
+// ---------- recipes ----------
+// A recipe is a saved way through one job on one site, as data. One replayer of ours carries it out;
+// nothing in a recipe is imported, evaluated or executed in the service. It replaces ToolVersion.code.
+
+export type RecipeId = string & { readonly __brand: 'RecipeId' };
+
+/** Written in the recipe, or the name of one of the recipe's inputs, filled in when it is used. */
+export type StepValue = { text: string } | { input: string };
+
+/** An element found by its role and name, as observe() reports them (button "Search"). Never a ref or a position. */
+export type StepTarget = { role: string; name: StepValue };
+
+/** One line of a recipe. Paying and passwords are not steps: the core tools' stops refuse them as they would for an agent. */
+export type Step =
+  | { kind: 'go_to'; url: StepValue }
+  | { kind: 'click'; target: StepTarget }
+  | { kind: 'type'; target: StepTarget; value: StepValue; submit?: boolean }
+  /** Picks an option: a select box's value, or a listed option by its name. */
+  | { kind: 'choose'; target: StepTarget; value: StepValue }
+  | { kind: 'scroll'; direction: 'up' | 'down' }
+  /** Waits until the target is on the page, or the text is in it. */
+  | { kind: 'wait_for'; target?: StepTarget; text?: StepValue }
+  /** Adds the page's text, or one element's, to what the recipe returns. */
+  | { kind: 'read'; target?: StepTarget }
+  /** The current page or a download, saved on the agent's computer (Part 2). */
+  | { kind: 'save_file'; path: string }
+  /** Script text run on the agent's computer, never in the service (Part 2). */
+  | { kind: 'run_script'; script: string };
+export type StepKind = Step['kind'];
+
+export type RecipeInput = { name: string; description: string; required: boolean };
+export type RecipeStatus = 'draft' | 'trial' | 'trusted' | 'retired';
+/** Where a test run starts, the inputs it uses, and the text that must be on the page at the end. */
+export type RecipeTestSpec = { startUrl: string; inputs: Record<string, string>; success: string };
+
+/** One immutable version. A change is a new version, never an edit in place. */
+export type Recipe = {
+  id: RecipeId;
+  name: string;
+  version: number;
+  scope: ToolScope;
+  /** What went wrong without it, in plain words. */
+  problem: string;
+  description: string;
+  inputs: RecipeInput[];
+  steps: Step[];
+  test: RecipeTestSpec;
+  status: RecipeStatus;
+  score: { uses: number; passed: number };
+  on: boolean;
+  from: { fix?: FixId; trace?: string };
+  createdAt: number;
+};
+
+/** Where a replay stopped: the step that did not fit the page, by its number from 1. */
+export type ReplayStop = { step: number; kind: StepKind; reason: string };
+
+/**
+ * Our fixed code that carries a recipe out through the core browser tools, so their stops apply.
+ * For each step: find the target, act, look at the page. A step that does not fit ends the replay
+ * with an error that names it, and the agent carries on by hand from where it stopped. At the end
+ * the success text must be on the page.
+ */
+export interface Replayer {
+  replay(recipe: Recipe, inputs: Record<string, string>, ctx: ToolContext): Promise<ToolResult>;
+}
+
+export type RecipeTestRun = { n: number; passed: boolean; detail: string; ms: number };
+
+export interface RecipeTest {
+  readonly recipe: Recipe;
+  /** Refuses paying, passwords, sending, deleting and other sites, read from the steps. */
+  safetyCheck(recipe: Recipe): CheckResult;
+  /** Three replays, each in a fresh browser behind the fence. */
+  run(): Promise<RecipeTestRun[]>;
+  /** Pass only on three of three. */
+  verdict(runs: RecipeTestRun[]): 'pass' | 'fail';
+}
+
+export interface RecipeLibrary {
+  /** Recipes on and not retired (newest version of each name), and notes, for the next agent on this site. */
+  forSite(site: string, siteKind?: string): Promise<{ recipes: Recipe[]; notes: SiteNote[] }>;
+  publish(recipe: Omit<Recipe, 'id' | 'version' | 'score' | 'createdAt'>): Promise<Recipe>;
+  setStatus(id: RecipeId, status: RecipeStatus): Promise<void>;
+  retire(name: string): Promise<void>;
+  record(id: RecipeId, passed: boolean): Promise<void>;
+  setOn(target: { id: RecipeId } | 'all', on: boolean): Promise<void>;
+  addNote(note: SiteNote): Promise<void>;
+}
