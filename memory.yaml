@@ -9,7 +9,7 @@ updated: 2026-12-22T12:00:00Z
 
 now:
   task: Part 1, recipes in place of coded learned tools
-  step: Part 2 pieces 1-3 built, Cleartrip rerun done (trace imax-2026-12-22T07-39-42-599Z), browsy-build pushed. Pieces 4-6 wait for the owner.
+  step: Akasa check answered; tool job lease (2e1739f), list-script counts and row refs (8c06814), service path on real smol (b7cfe61) done; not pushed (owner did not ask this time). Pieces 4-6 wait for the owner.
   started: 2026-12-22
 
 next:
@@ -19,6 +19,9 @@ next:
   - Owner to decide: open a PR from browsy-build into main
 
 done:
+  - when: 2026-12-22
+    what: Tool job takes the cross-process file lease (data/lease) and gives way to a live task by pausing its machine; save_page stamps refs on every control, list scripts return read/dropped counts and rows with position and ref; the service path ran against real smol from a fake test chat
+    proof: test/fileLease.test.ts 3 (one across two processes), toolJob yield test, computerTools ref click test; explore/computer/service-run.ts - machine made for tg-5, paused at request end, lease free, then deleted; npm test 423/423
   - when: 2026-12-22
     what: Cleartrip rerun with the computer and the recipe - worker 24 steps (was 36), 180 s total (was 322), results page 91 s (was about 200), 0 tool errors and 1 refused run_js, ended at the contact-details page as before
     proof: explore/flight/report.ts imax-2026-12-22T07-39-42-599Z; save_page 1714 KB after 4 scrolls, two run_script calls; no step said nothing changed where the next read found a change
@@ -122,6 +125,7 @@ blocked:
     needs: a key from the user's paid smol account
 
 decisions:
+  - (2026-12-22) Akasa QP 1375 (11:10, Rs 8,762) lands at Jewar (DXN), not DEL: the worker's script dropped it rightly with 'New Delhi' in dest
   - (2026-12-22) Owner - Part 2 build of pieces 1-3 approved with changes - save_page saves the live document, scrolled to the end when the page builds as you scroll; password fields blank; files in /work/<session>/ deleted at request end; a live task waits at most 5 s for the machine, else an error and the ordinary way; span shows 200 chars, payload the full script; run_script 60 s hung check; a held stuck worker keeps its browser alive or the report says it has gone; computer scripts may be longer than 5 lines. Do not quote or ask about cost for this build.
   - (2026-12-22) Measured - a paused smol machine does not hold the one running slot; resuming needs it (422); exec on paused is 409
   - (2026-12-22) Owner - click optional:true only for dismissing; the safety check refuses it on other kinds and on targets not named as a dismissal. choose (not a select) takes only elements new since the step that opened the list, name holding the value, nearest the box below first, else above; none -> stop naming the step
