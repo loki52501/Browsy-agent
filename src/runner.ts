@@ -70,7 +70,7 @@ export function createRunner(deps: {
   store: EventStore;
   browser: BrowserProvider;
   /** The agent that takes a request. Its session is the task; the agents it starts are its own business. */
-  agent: (task: Task) => BrowsyAgent;
+  agent: (task: Task) => BrowsyAgent | Promise<BrowsyAgent>;
   maxConcurrent?: number;
   telemetry?: Telemetry;
   /** Told every item of every session of a task, as it happens. */
@@ -173,7 +173,7 @@ export function createRunner(deps: {
     const computer = deps.computer?.(task);
     try {
       const tellPerson = deps.tellPrivately ? (text: string) => deps.tellPrivately!(task, text) : undefined;
-      const session = deps.agent(task).start(task.request, { browser: browserFor(taskId), signal: running.abort.signal, slug: task.title || task.request.slice(0, 40), ...(computer ? { computer: computer.access } : {}), ...(tellPerson ? { tellPerson } : {}) });
+      const session = (await deps.agent(task)).start(task.request, { browser: browserFor(taskId), signal: running.abort.signal, slug: task.title || task.request.slice(0, 40), ...(computer ? { computer: computer.access } : {}), ...(tellPerson ? { tellPerson } : {}) });
       running.session = session;
       for (const text of mail.get(taskId) ?? []) session.send(text);
       mail.delete(taskId);
