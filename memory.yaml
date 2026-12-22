@@ -9,7 +9,7 @@ updated: 2026-12-22T12:00:00Z
 
 now:
   task: Part 1, recipes in place of coded learned tools
-  step: Option B. Request and model known (explore/flight/crew.ts, from the owner; recipe library wired in via runCrew opts.recipes, 9b830ea). Waiting on owner approval of two changes before building - click optional:true for dismissing (owner asked for it), and a new choose rule (the first listed option picks hotel links on Cleartrip; proposed - nearest element below the field holding the value). Then the hand-written recipe (from and to as inputs, no date), recipe test 3x on Notte, then crew.ts with the library. Flake handed to a background agent (try serial real-browser tests). Push browsy-build after the run.
+  step: Option B. Shape changes built (1104b17); hand-written recipe cleartrip_set_route passed its test 3/3 on Notte (explore/flight/out/recipes.jsonl); crew run with the library is running (explore/flight/crew.ts). Flake with a background agent. Push browsy-build after the run.
   started: 2026-12-22
 
 next:
@@ -19,6 +19,9 @@ next:
   - Owner to decide: open a PR from browsy-build into main
 
 done:
+  - when: 2026-12-22
+    what: Optional dismissal click and the new choose rule; Cleartrip recipe cleartrip_set_route (from, to; no date) hand-written
+    proof: test/recipes.test.ts 15/15 (the fare-button test fails with the already-on-page rule removed); recipe test on Notte 3/3 pass in 124 s; npm test 398/398 before the field-value change, targeted files 35/35 after
   - when: 2026-12-22
     what: ToolSmith leaves out reads (find, read_page, read_text, screenshot, zoom, wait) by tool name; the live service records them as changed on a moving page, so the real Cleartrip run was refused (68d2f08)
     proof: test/watchToolSmith.test.ts replays the owner's 17 Cleartrip steps (reads dropped, destination becomes choose, early Search dropped); npm test 395/395, typecheck clean
@@ -107,6 +110,8 @@ blocked:
     needs: a key from the user's paid smol account
 
 decisions:
+  - (2026-12-22) Owner - click optional:true only for dismissing; the safety check refuses it on other kinds and on targets not named as a dismissal. choose (not a select) takes only elements new since the step that opened the list, name holding the value, nearest the box below first, else above; none -> stop naming the step
+  - (2026-12-22) The success text is also looked for in field values (Cleartrip shows the chosen cities only in its boxes)
   - (2026-12-22) Owner - a single failed step the agent recovers from is not flagged; the monitor stays as it is
   - (2026-12-22) Owner - the option B Cleartrip recipe is hand-written, from and to as inputs, the date left to the agent (its opening button is named after tomorrow), and the description says so
   - (2026-12-22) Owner - cost is not a concern for this work; spawning more agents is fine
