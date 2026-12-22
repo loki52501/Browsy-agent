@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import type { Observation, PageElement, ScreenFrame } from '../contracts.ts';
 import { CdpError, connectCdp } from './cdp.ts';
 import type { CdpClient } from './cdp.ts';
-import { pageClearRest, pageFind, pageHtml, pageLib, pageObserve, pagePoint, pageRefind, pageSelectContents, pageSelectOption, pageSetFiles, pageSetValue, pageText, pageTouch } from './inpage.ts';
+import { pageClearRest, pageFind, pageHtml, humanCheck, pageLib, pageObserve, pagePoint, pageRefind, pageSelectContents, pageSelectOption, pageSetFiles, pageSetValue, pageText, pageTouch } from './inpage.ts';
 import type { PageLib } from './inpage.ts';
 import { parseKeys } from './keys.ts';
 import type { KeyPress } from './keys.ts';
@@ -620,6 +620,9 @@ export async function cdpSession(opts: { cdpUrl: string; liveViewUrl?: string; s
           await evaluate(`scrollTo(0, ${from})`);
         }
         return { data: { ...(await inPage(pageHtml)), scrolls } };
+      },
+      async human_check() {
+        return { data: await inPage(humanCheck) };
       },
       async responses({ match }) {
         if (!match.trim()) throw new ActFailure('bad_args', 'save_responses needs part of an address to match, such as "/api/".');

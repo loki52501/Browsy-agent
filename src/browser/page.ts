@@ -1,7 +1,7 @@
 // The browser's full set of actions: a superset of the slice-1 Action union, carried by the same
 // act() so every command is one engine span and passes through anything that wraps a session.
 import type { Action, BrowserProvider, BrowserSession, Observation, OpenOptions, Target } from '../contracts.ts';
-import type { Found, Popup, Touch } from './inpage.ts';
+import type { Found, Popup, Touch, HumanCheck } from './inpage.ts';
 import type { Point } from './pointer.ts';
 
 export type { ElementFacts, FieldFacts, Found, Popup, Touch } from './inpage.ts';
@@ -51,6 +51,8 @@ export type PageAction =
    * text, at most 50 and 8 MB. Never headers or cookies. Refused while the page has a filled password field.
    */
   | { tool: 'responses'; match: string }
+  /** Whether the page shows a human check, of what kind, and whether it is already passed. Reads the page, changes nothing. */
+  | { tool: 'human_check' }
   | { tool: 'tabs'; op: 'list' | 'new' | 'switch' | 'close'; tab?: string; url?: string }
   | { tool: 'history'; direction: 'back' | 'forward' };
 
@@ -63,6 +65,7 @@ export type PageData = {
   html: { html: string; url: string; title: string; scrolls: number };
   tabs: TabInfo[];
   responses: { responses: SavedResponse[] };
+  human_check: HumanCheck;
 };
 
 export type PageResult<D = unknown> = { ok: true; output?: string; data?: D } | { ok: false; errorClass: string; message: string };

@@ -6,6 +6,7 @@
 import type { Tool, ToolResult, VaultField } from '../contracts.ts';
 import type { Vaults } from '../browser/notteVault.ts';
 import { loginQuestion } from '../channels/loginReply.ts';
+import { getPast } from './humanCheck.ts';
 import { forgetPage } from './browser.ts';
 import { actionIdOf } from './gate.ts';
 import { hostOf } from './registry.ts';
@@ -22,9 +23,6 @@ const INPUTS = obj(
   [],
 );
 const fail = (errorClass: string, message: string): ToolResult => ({ kind: 'error', errorClass, message });
-
-/** What a human check looks like on a page read: its words, or the frames of the usual check providers. */
-const HUMAN_CHECK = /verify you are human|i'?m not a robot|challenges\.cloudflare\.com|turnstile|recaptcha|hcaptcha/i;
 
 export function loginTools(opts: { vaults: Vaults }): Tool[] {
   const check: Tool['check'] = (args) => {
@@ -66,18 +64,29 @@ export function loginTools(opts: { vaults: Vaults }): Tool[] {
         }
       }
       forgetPage(browser);
-      // A login form can carry its own human check (a "Verify you are human" box, Cloudflare Turnstile,
-      // reCAPTCHA, hCaptcha): it is solved before the press, or the press does nothing.
+      // A login form can carry its own human check (Turnstile, reCAPTCHA, hCaptcha, often invisible): it is
+      // passed before the press, or the press does nothing. Read from the page itself, never guessed from its text.
       let humanCheck = 'no human check';
-      if (args.submit && HUMAN_CHECK.test(JSON.stringify(await browser.observe())) && browser.solveCaptcha) {
-        const solved = await browser.solveCaptcha().catch(() => null);
-        forgetPage(browser);
-        if (!solved?.solved) return { kind: 'error', errorClass: 'blocked', message: `The login is filled in from the vault, but the form's human check could not be solved (${solved?.message ?? 'no answer'}). Call captcha, then press ${String(args.submit)}.` };
-        humanCheck = 'its human check solved';
-      }
       if (args.submit) {
+        const before = await getPast(browser);
+        forgetPage(browser);
+        if (!before.passed) return { kind: 'error', errorClass: 'blocked', message: `The login is filled in from the vault, but ${before.how}. Call captcha, then press ${String(args.submit)}.` };
+        if (before.notte) humanCheck = 'its human check solved';
+        const from = (await browser.observe()).url;
         const pressed = await browser.act({ tool: 'click', ref: String(args.submit) });
         if (!pressed.ok) return fail('not_submitted', `The login is filled in, but ${String(args.submit)} could not be pressed: ${pressed.message}`);
+        // Did the press do anything? A sign-in page that stays put with no message usually means a check held it back.
+        await browser.act({ tool: 'wait', seconds: 3 }).catch(() => undefined);
+        const now = await browser.observe();
+        if (now.url === from) {
+          const after = await getPast(browser);
+          forgetPage(browser);
+          if (!after.passed) return { kind: 'error', errorClass: 'blocked', message: `log_in pressed ${String(args.submit)}, but the page stayed on the sign-in form: ${after.how}. Call captcha, then press ${String(args.submit)} again.` };
+          if (after.notte) {
+            const again = await browser.act({ tool: 'click', ref: String(args.submit) });
+            humanCheck = again.ok ? 'a human check that showed after the press solved, and pressed again' : humanCheck;
+          }
+        }
       }
       return { kind: 'ok', output: `log_in: filled the login for ${host} from the person's vault${args.submit ? `, ${humanCheck}, and pressed the button` : ''}. Read the page to see whether it worked; if a human check is showing now, call captcha, then press the button again.` };
     },

@@ -1,6 +1,8 @@
 // The worker's one tool for a human check (a CAPTCHA, "verify you are human", press-and-hold). The
 // agent only calls it and goes on when it returns; what it does inside is not the agent's business:
-//   1. it asks the browser's provider to solve the check (Notte's captcha_solve); solved, it returns at once;
+//   1. it reads the page: with no check there it returns at once; a whole-page "Just a moment" check is
+//      waited out; a widget is solved by the provider's solver for its kind (Notte's captcha_solve), and the
+//      page is read again to confirm it passed;
 //   2. not solved, it hands the page to the person: they get a live link to the browser in their own
 //      chat (the runner sends it, src/runner.ts), and their reply comes back as the call's result.
 // Notte solves CAPTCHAs in the background, but only its own actions wait for that; ours drive the
@@ -8,6 +10,7 @@
 import type { Telemetry } from '../monitor/Telemetry.ts';
 import type { Tool, ToolResult } from '../contracts.ts';
 import { forgetPage } from './browser.ts';
+import { getPast } from './humanCheck.ts';
 import { actionIdOf } from './gate.ts';
 import { mismatch, obj } from './schema.ts';
 
@@ -34,10 +37,14 @@ export function captchaTools(opts: { telemetry?: Telemetry } = {}): Tool[] {
       const checked = check(args, ctx);
       if (!checked.ok) return { kind: 'error', errorClass: 'bad_args', message: checked.message };
       const actionId = actionIdOf(CAPTCHA_TOOL, args);
-      const solved = ctx.browser?.solveCaptcha ? await ctx.browser.solveCaptcha().catch(() => null) : null;
-      // What Notte said goes on the tool's span (scrubbed like every span), so a failed check can be told apart from a missing one.
-      if (solved) opts.telemetry?.annotate({ solved: solved.solved, notteCode: solved.code ?? '', notteSaid: solved.message.slice(0, 200) });
-      if (solved?.solved) return { kind: 'ok', output: CONTINUE };
+      // The page is read first: no check there, nothing is solved and nobody is asked.
+      const past = await getPast(ctx.browser);
+      // What happened goes on the tool's span (scrubbed like every span), so a failed check can be told apart from a missing one.
+      opts.telemetry?.annotate({ passed: past.passed, how: past.how, ...(past.notte ? { notteCode: past.notte.code ?? '', notteSaid: past.notte.message.slice(0, 200) } : {}) });
+      if (past.passed) {
+        if (ctx.browser) forgetPage(ctx.browser);
+        return { kind: 'ok', output: past.notte ? CONTINUE : `Nothing to do: ${past.how}. Read the page and go on.` };
+      }
       // The person's reply comes back to the worker as this call's result; the page they used is read fresh.
       if (ctx.browser) forgetPage(ctx.browser);
       return {

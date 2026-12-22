@@ -278,10 +278,16 @@ test("log_in solves the form's own human check before it presses the button", as
   const order: string[] = [];
   let solved = false;
   const browser = {
-    observe: async () => ({ url: 'https://letterboxd.example/sign-in/', title: 'Sign in', text: solved ? 'Sign in' : 'Sign in. Verify you are human', elements: [] }),
+    observe: async () => ({ url: order.includes('click e3') ? 'https://letterboxd.example/' : 'https://letterboxd.example/sign-in/', title: 'Sign in', elements: [] }),
     vaultFill: async (field: string) => (order.push(`fill ${field}`), { ok: true }),
     solveCaptcha: async () => (order.push('solve'), (solved = true), { solved: true, message: 'CAPTCHA solved', code: 'captcha_solved' }),
-    act: async (a: { tool: string; ref?: string }) => (order.push(`${a.tool} ${a.ref}`), { ok: true, output: 'ok' }),
+    act: async (a: { tool: string; ref?: string }) => {
+      // The page's own human check: a Turnstile widget until it is solved.
+      if (a.tool === 'human_check') return { ok: true, data: { kind: solved ? 'none' : 'cloudflare', solved: false, evidence: 'Cloudflare Turnstile widget' } };
+      if (a.tool === 'wait') return { ok: true };
+      order.push(`${a.tool} ${a.ref}`);
+      return { ok: true, output: 'ok' };
+    },
   };
   const result = await tool!.run({ user_field: 'e1', password_field: 'e2', submit: 'e3' }, { level: 'worker', browser, chatId: 5 } as never);
   assert.equal(result.kind, 'ok');

@@ -612,3 +612,40 @@ export function pageHtml(lib: PageLib) {
   copy.querySelectorAll('script').forEach((el) => el.remove());
   return { html: `<!doctype html>\n${copy.outerHTML}`, url: location.href, title: document.title };
 }
+
+/** A human check on the page, read from the page itself: what kind, and whether it is already passed. */
+export type HumanCheck = {
+  /** interstitial: a whole-page "Just a moment" check that clears by itself; the others are widgets to solve. */
+  kind: 'none' | 'interstitial' | 'cloudflare' | 'recaptcha' | 'hcaptcha' | 'press&hold' | 'text';
+  /** The widget's response field is filled: the check is done and the form may be sent. */
+  solved: boolean;
+  evidence: string;
+};
+
+export function humanCheck(_lib: PageLib): HumanCheck {
+  const text = (document.body?.innerText ?? '').slice(0, 8000).toLowerCase();
+  const title = document.title.toLowerCase();
+  const frames = Array.from(document.querySelectorAll('iframe')).map((frame) => frame.getAttribute('src') ?? '');
+  const field = (selector: string): string | null => {
+    const el = document.querySelector(selector) as HTMLInputElement | HTMLTextAreaElement | null;
+    return el ? el.value : null;
+  };
+  if (/^just a moment/.test(title) || /verifying you are human|checking your browser|checking if the site connection is secure/.test(text)) {
+    return { kind: 'interstitial', solved: false, evidence: `whole-page check: "${document.title}"` };
+  }
+  const turnstile = field('input[name="cf-turnstile-response"]');
+  if (turnstile !== null || frames.some((src) => /challenges\.cloudflare\.com/.test(src)) || document.querySelector('.cf-turnstile')) {
+    return { kind: 'cloudflare', solved: Boolean(turnstile), evidence: 'Cloudflare Turnstile widget' };
+  }
+  const recaptcha = field('#g-recaptcha-response, textarea[name="g-recaptcha-response"]');
+  if (recaptcha !== null || frames.some((src) => /google\.com\/recaptcha|recaptcha\.net/.test(src)) || document.querySelector('.g-recaptcha')) {
+    return { kind: 'recaptcha', solved: Boolean(recaptcha), evidence: 'reCAPTCHA widget' };
+  }
+  const hcaptcha = field('textarea[name="h-captcha-response"]');
+  if (hcaptcha !== null || frames.some((src) => /hcaptcha\.com/.test(src)) || document.querySelector('.h-captcha')) {
+    return { kind: 'hcaptcha', solved: Boolean(hcaptcha), evidence: 'hCaptcha widget' };
+  }
+  if (/press (&|and) hold/.test(text)) return { kind: 'press&hold', solved: false, evidence: 'a press and hold check' };
+  if (/verify you are (a )?human|i'?m not a robot|are you a robot/.test(text)) return { kind: 'text', solved: false, evidence: 'the page asks to verify you are human' };
+  return { kind: 'none', solved: false, evidence: 'no human check on the page' };
+}
